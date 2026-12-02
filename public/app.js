@@ -112,7 +112,17 @@
   const card = (id) => S.cards[key(id)];
   const mySubjects = () => S.settings.subjects.filter((x) => SUBJ[x]);
   const lvl = (id) => F.level(card(id));
-  const isDue = (id) => { const c = card(id); return !!(c && c.reps && c.due <= now()); };
+  const AHEAD = 3600000; // câu đến hạn trong 1 tiếng tới cũng tính là cần ôn (ôn sớm một chút không sao)
+  const isDue = (id) => { const c = card(id); return !!(c && c.reps && c.due <= now() + AHEAD); };
+  const BREAK_EVERY = 15; // cứ 15 câu nghỉ giải lao một lần
+  const NEW_PER_DAY = 20; // học quá ~20 câu mới một ngày thì gợi ý để mai học tiếp
+  // Số câu mới (lần đầu làm) hôm nay, tính cả các môn.
+  function newToday() {
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const first = {};
+    for (const l of S.log) if (!(l.q in first)) first[l.q] = l.at;
+    return Object.values(first).filter((t) => t >= start.getTime()).length;
+  }
   const dueIds = () => ORDER.filter(isDue).sort((a, b) => card(a).due - card(b).due);
   const started = (tid) => byTopic(tid).some((id) => card(id) && card(id).reps);
   function topicInfo(tid) {
@@ -205,6 +215,16 @@
         <h2>Có ${due.length} câu cần ôn lại</h2>
         <p>${esc(names.slice(0, 3).join(' · '))}${names.length > 3 ? '…' : ''}</p>
         <a class="btn" href="${base()}/hoc/on-tap">Ôn ngay ${icon('arrow', 18, 2.4)}</a>
+      </section>`;
+    } else if (fresh && newToday() >= NEW_PER_DAY) {
+      today = `<section class="today calm">
+        <div class="eyebrow muted">Hôm nay học nhiều rồi</div>
+        <h2>Em đã học ${newToday()} câu mới hôm nay</h2>
+        <p class="muted">Não cần nghỉ để ghi nhớ những gì vừa học. Mai học tiếp phần “${esc(fresh.name)}” nhé. Nếu vẫn muốn học thì cứ bấm.</p>
+        <div class="btn-row">
+          <a class="btn" href="${base()}/hoc/on-truoc">Ôn lại câu cũ ${icon('arrow', 18, 2.4)}</a>
+          <a class="btn line" href="${base()}/phan/${fresh.id}">Vẫn học phần mới</a>
+        </div>
       </section>`;
     } else if (fresh) {
       const firstTime = !ORDER.some((id) => card(id));
@@ -362,7 +382,7 @@
   function startSession(mode) {
     let ids, title;
     if (mode === 'on-tap') {
-      ids = dueIds().slice(0, 12);
+      ids = dueIds().slice(0, BREAK_EVERY);
       title = 'Ôn tập hôm nay';
       if (!ids.length) ids = weakest(8);
     } else if (mode === 'on-truoc') {
@@ -442,11 +462,14 @@
   }
 
   // Có ngày thi: câu nào hẹn ôn sau ngày thi thì kéo về tối hôm trước ngày thi để ôn lần cuối.
-  function capForExam(c) {
+  // Có ngày thi: câu chưa chắc mà hẹn sau kì thi thì kéo về 1–3 ngày trước thi (rải ra, không dồn một tối).
+  // Câu đã chắc thì để nguyên, không bắt ôn thêm.
+  function capForExam(c, id) {
     const ex = S.settings.exams[SID];
-    if (!c || !ex) return;
-    const eve = new Date(ex + 'T00:00:00').getTime() - 6 * 3600000; // 18:00 hôm trước
-    if (eve > now() + 12 * 3600000 && c.due > eve) c.due = eve;
+    if (!c || !ex || F.mastered(c)) return;
+    let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const latest = new Date(ex + 'T17:00:00').getTime() - (1 + (h % 3)) * F.DAY;
+    if (latest > now() + 12 * 3600000 && c.due > latest) c.due = latest;
   }
 
   function answer(k) {
@@ -468,7 +491,8 @@
       // làm lại đúng sau khi sai: ghi nhận như một lần ôn ngắn, câu sẽ quay lại vào ngày mai
       S.cards[key(c.id)] = F.review(before, c.hint ? 2 : 3);
     }
-    capForExam(S.cards[key(c.id)]);
+    capForExam(S.cards[key(c.id)], c.id);
+    ses.count = (ses.count || 0) + 1;
     S.log.push({ q: key(c.id), ok, g, ms: Math.round(ms), h: c.hint, at: now() });
     if (S.log.length > 600) S.log = S.log.slice(-600);
     S.updatedAt = now();
@@ -505,7 +529,21 @@
     const fb = $('.feedback'); if (fb) fb.remove();
     if (!ses) return;
     ses.idx += 1;
+    if (ses.count && ses.count % BREAK_EVERY === 0 && ses.breakAt !== ses.count && ses.idx < ses.queue.length) return viewBreak();
     nextQuestion();
+  }
+  // Não chỉ tiếp thu được một lượng có hạn: cứ 15 câu mời nghỉ vài phút.
+  function viewBreak() {
+    ses.breakAt = ses.count;
+    mount(`<div class="app done">
+      <div class="badge">${icon('sun', 56, 2.2)}</div>
+      <h1>Nghỉ giải lao nhé!</h1>
+      <p class="sub">Em vừa làm ${ses.count} câu rồi. Đứng dậy uống nước, nhìn ra xa vài phút cho não kịp ghi nhớ, rồi quay lại làm tiếp.</p>
+      <div style="display:grid;gap:10px">
+        <button class="btn block" data-act="resume">Em nghỉ xong rồi, làm tiếp</button>
+        <button class="btn block line" data-act="stop">Để lúc khác</button>
+      </div>
+    </div>`);
   }
 
   function viewDone() {
@@ -514,7 +552,8 @@
     const sure = ids.filter((id) => s.first[id] >= 3);
     const weak = ids.filter((id) => s.first[id] <= 2);
     const nd = nextDue();
-    const all = ids.length && !weak.length;
+    const stopped = s.idx < s.queue.length; // dừng giữa chừng ở màn nghỉ giải lao
+    const all = ids.length && !weak.length && !stopped;
     sync();
     ses = null;
     const colors = ['var(--acc)', 'var(--lv1)', 'var(--lv2)', 'var(--bad)', 'var(--ok)'];
@@ -524,8 +563,8 @@
     }).join('')}</span>` : '';
     mount(`<div class="app done">
       <div class="badge">${icon(all ? 'check' : 'sprout', 56, 2.4)}${conf}</div>
-      <h1>${all ? 'Tuyệt vời, làm chắc hết!' : 'Xong phần ôn rồi!'}</h1>
-      <p class="sub">${esc(s.title)}${weak.length ? '. Mấy câu dưới đây Shime sẽ cho em gặp lại sớm.' : '.'}</p>
+      <h1>${stopped ? 'Tạm dừng ở đây nhé!' : all ? 'Tuyệt vời, làm chắc hết!' : 'Xong phần ôn rồi!'}</h1>
+      <p class="sub">${esc(s.title)}. ${weak.length ? 'Mấy câu dưới đây Shime sẽ cho em gặp lại sau khi nghỉ.' : 'Giờ nghỉ một chút để não ghi nhớ nhé.'}</p>
       <div class="result-row">
         <div><b>${icon('check', 18)} Làm chắc</b><span>${sure.length} câu</span></div>
         <div><b>${icon('sprout', 18)} Cần ôn thêm</b><span>${weak.length} câu</span></div>
@@ -811,6 +850,8 @@
     const act = a.dataset.act;
     if (act === 'hint') showHint();
     else if (act === 'next') next();
+    else if (act === 'resume') { if (ses) nextQuestion(); }
+    else if (act === 'stop') { if (ses) viewDone(); }
     else if (act === 'theme') {
       const dark = document.documentElement.dataset.theme === 'dark';
       S.settings.theme = dark ? 'light' : 'dark'; touchSettings();

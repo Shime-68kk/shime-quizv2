@@ -1,6 +1,9 @@
 // FSRS-5 (Free Spaced Repetition Scheduler), bộ tham số mặc định của ts-fsrs / Anki.
 // Mỗi câu hỏi là một thẻ: s = độ bền trí nhớ (ngày), d = độ khó (1–10), due = lúc cần ôn lại.
 // Điểm: 1 Quên · 2 Khó · 3 Được · 4 Dễ. App tự chấm từ đúng/sai, thời gian và có xem gợi ý không.
+// Thêm lớp "thời điểm vàng" cho học sinh: không bắt ôn lại sau vài phút (sai thì làm lại ngay trong buổi,
+// rồi để não nghỉ, vài tiếng / hôm sau mới gặp lại); câu đã chắc giãn tới 60 ngày; khoảng cách được
+// rải ngẫu nhiên ±8% để các câu không dồn vào cùng một ngày.
 'use strict';
 (() => {
   const W = [0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046, 1.54575, 0.1192,
@@ -8,7 +11,8 @@
   const DECAY = -0.5;
   const FACTOR = 19 / 81; // để R(S, S) = 0.9
   const RETENTION = 0.9;
-  const MAX_DAYS = 21; // thi học kì gần: không để quá 3 tuần mới gặp lại
+  const MAX_DAYS = 60; // câu đã chắc: tối đa 2 tháng mới gặp lại (có ngày thi thì app kéo về trước kì thi)
+  const RELEARN = 4 * 3600000; // sai mà chưa làm lại đúng trong buổi: để 4 tiếng sau, không ôn dồn
   const DAY = 86400000;
   const MIN = 60000;
 
@@ -35,7 +39,11 @@
   }
   // Ôn lại trong cùng ngày (khoảng cách dưới 1 ngày).
   const shortS = (s, g) => s * Math.exp(W[17] * (g - 3 + W[18]));
-  const intervalDays = (s) => clamp(Math.round(s / FACTOR * (Math.pow(RETENTION, 1 / DECAY) - 1)), 1, MAX_DAYS);
+  const intervalDays = (s) => {
+    const raw = s / FACTOR * (Math.pow(RETENTION, 1 / DECAY) - 1);
+    const fuzz = raw >= 3 ? 1 + (Math.random() - 0.5) * 0.16 : 1; // rải ±8% để không dồn ngày
+    return clamp(Math.round(raw * fuzz), 1, MAX_DAYS);
+  };
 
   // card: { s, d, due, last, reps, lapses, state: 'new'|'learning'|'review'|'relearning' }
   function review(card, g, now) {
@@ -58,7 +66,7 @@
     if (g === 1) {
       if (c.state === 'review') c.lapses += 1;
       c.state = c.state === 'new' || c.state === 'learning' ? 'learning' : 'relearning';
-      c.due = now + 10 * MIN;
+      c.due = now + RELEARN;
     } else {
       c.state = 'review';
       c.due = now + intervalDays(c.s) * DAY;
@@ -78,5 +86,9 @@
     return 1;
   }
 
-  window.FSRS = { review, level, retrievability, DAY, MIN };
+  // Câu đã chắc: nhớ bền từ một tuần trở lên và lần gần nhất làm đúng không cần gợi ý.
+  // Câu chắc không tự gửi thông báo, chỉ ôn kèm khi em đang học.
+  const mastered = (card) => !!(card && card.reps && card.s >= 7 && card.g >= 3);
+
+  window.FSRS = { review, level, mastered, retrievability, DAY, MIN };
 })();

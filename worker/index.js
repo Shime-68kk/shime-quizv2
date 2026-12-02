@@ -5,11 +5,11 @@
 //   POST /api/push/{mã}           → lưu địa chỉ nhận thông báo của một máy
 //   DELETE /api/push/{mã}         → gỡ địa chỉ nhận
 //   POST /api/push/{mã}/test      → gửi thử một thông báo
-// Nhắc ôn theo FSRS: mỗi 5 phút (cron) worker xem câu nào của ai vừa đến hạn ôn lại thì báo ngay,
-// không theo giờ cố định. Lúc lưu tiến độ, worker ghi kèm vào metadata của khoá u:{mã} thời điểm câu
-// sớm nhất đến hạn, nên mỗi lần cron chỉ cần một lệnh list là biết ai cần nhắc.
-// Không làm phiền: không báo 22:00–6:30 (giờ của máy học sinh), không báo khi đang mở app,
-// một đợt câu đến hạn chỉ báo một lần, bỏ qua thì 3 tiếng sau nhắc lại, tối đa 6 lần một ngày.
+// Nhắc ôn "thời điểm vàng" theo FSRS: mỗi 5 phút (cron) worker xem câu chưa chắc nào của ai đã đến hạn.
+// Lúc lưu tiến độ, worker ghi vào metadata của khoá u:{mã} hạn sớm nhất của các câu CHƯA CHẮC
+// (câu đã chắc không tự gửi thông báo), nên mỗi lần cron chỉ cần một lệnh list.
+// Không dồn nén: học xong được nghỉ ít nhất 2 tiếng; gom đủ 3 câu mới nhắc (hoặc 1–2 câu đã quá hạn 6 tiếng);
+// hai lần nhắc cách nhau ít nhất 3 tiếng, tối đa 3 lần một ngày; không báo 22:00–6:30.
 // KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất.
 // Khoá bí mật VAPID là secret VAPID_JWK (xem README.md).
 import { TOPIC_OF } from './topics.js';
@@ -85,34 +85,37 @@ async function sendAll(env, id, msg) {
 }
 
 const QUIET_FROM = 22 * 60, QUIET_TO = 6 * 60 + 30; // phút trong ngày
-const REPEAT = 3 * 3600000, MAX_PER_DAY = 6, ACTIVE = 4 * 60000;
-
-// Câu sớm nhất đến hạn (chỉ các môn đang học) để ghi vào metadata.
-function earliestDue(state) {
+const GAP = 3 * 3600000, MAX_PER_DAY = 3, REST = 2 * 3600000, AHEAD = 3600000, BATCH = 3, OVERDUE = 6 * 3600000;
+// Câu đã chắc (giống FSRS.mastered trong public/fsrs.js): nhớ bền ≥ 7 ngày, lần gần nhất đúng không gợi ý.
+const mastered = (c) => !!(c && c.reps && c.s >= 7 && c.g >= 3);
+const inSubjects = (state, id) => {
   const subs = state.settings && Array.isArray(state.settings.subjects) ? state.settings.subjects : null;
+  return !!TOPIC_OF[id] && (!subs || subs.includes(id.split(':')[0]));
+};
+// Các câu chưa chắc đã (hoặc sắp, trong 1 tiếng) đến hạn.
+const weakDue = (state, now) => Object.entries(state.cards || {})
+  .filter(([id, c]) => c && c.reps && c.due && c.due <= now + AHEAD && !mastered(c) && inSubjects(state, id))
+  .map(([id, c]) => ({ id, due: c.due }));
+
+// Hạn sớm nhất của các câu chưa chắc (chỉ các môn đang học) để ghi vào metadata.
+function earliestDue(state) {
   let d = 0;
   for (const [id, c] of Object.entries(state.cards || {})) {
-    if (!c || !c.reps || !c.due || !TOPIC_OF[id] || (subs && !subs.includes(id.split(':')[0]))) continue;
+    if (!c || !c.reps || !c.due || mastered(c) || !inSubjects(state, id)) continue;
     if (!d || c.due < d) d = c.due;
   }
   return d;
 }
 
-// Soạn lời nhắc từ các câu đến hạn (gộp cả những câu sắp đến hạn trong 15 phút tới).
-function compose(state, now) {
-  // Chỉ tính các môn em đang học (bỏ môn ra thì thôi nhắc).
-  const subs = state.settings && Array.isArray(state.settings.subjects) ? state.settings.subjects : null;
-  const due = Object.entries(state.cards || {})
-    .filter(([id, c]) => c && c.reps && c.due <= now + 15 * 60000 && TOPIC_OF[id] && (!subs || subs.includes(id.split(':')[0])))
-    .map(([id]) => id);
-  if (!due.length) return null;
-  const topics = [...new Set(due.map((id) => TOPIC_OF[id]))];
-  const name = state.name || 'Vy';
+// Soạn lời nhắc từ các câu chưa chắc đã đến hạn.
+function compose(state, due) {
+  const topics = [...new Set(due.map((x) => TOPIC_OF[x.id]))];
+  const name = state.name || 'em';
   const mins = Math.max(2, Math.round(due.length * 0.4));
   return {
-    title: name + ' ơi, đến lúc ôn lại rồi',
-    body: due.length + ' câu đang chờ: ' + topics.slice(0, 2).join(', ') + (topics.length > 2 ? '…' : '') + '. Chỉ mất khoảng ' + mins + ' phút thôi.',
-    url: '/#/mon/' + due[0].split(':')[0] + '/hoc/on-tap',
+    title: 'Đến thời điểm vàng rồi, ' + name + ' ơi',
+    body: due.length + ' câu em sắp quên: ' + topics.slice(0, 2).join(', ') + (topics.length > 2 ? '…' : '') + '. Ôn khoảng ' + mins + ' phút là nhớ lâu.',
+    url: '/#/mon/' + due[0].id.split(':')[0] + '/hoc/on-tap',
     tag: 'shime-nhac',
   };
 }
@@ -123,8 +126,8 @@ async function remindAll(env) {
   do {
     const page = await env.DB.list({ prefix: 'u:', cursor });
     for (const { name: key, metadata: m } of page.keys) {
-      if (!m || !m.on || !m.d || m.d > now) continue; // chưa bật nhắc hoặc chưa có câu đến hạn
-      if (now - (m.a || 0) < ACTIVE) continue; // đang học trong app
+      if (!m || !m.on || !m.d || m.d > now + AHEAD) continue; // chưa bật nhắc hoặc chưa có câu chưa chắc đến hạn
+      if (now - (m.a || 0) < REST) continue; // vừa học xong: cho não nghỉ ít nhất 2 tiếng
       const id = key.slice(2);
       try {
         const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
@@ -134,10 +137,13 @@ async function remindAll(env) {
         const last = JSON.parse((await env.DB.get('m:' + id)) || '{}');
         const count = last.day === day ? last.n || 0 : 0;
         if (count >= MAX_PER_DAY) continue;
-        if (last.d === m.d && now - (last.at || 0) < REPEAT) continue; // đợt này báo rồi
+        if (now - (last.at || 0) < GAP) continue; // hai lần nhắc cách nhau ít nhất 3 tiếng
         const state = JSON.parse((await env.DB.get('u:' + id)) || 'null');
-        const msg = state && compose(state, now);
-        if (!msg) continue;
+        if (!state) continue;
+        const due = weakDue(state, now).sort((a, b) => a.due - b.due);
+        // Gom đủ vài câu mới nhắc; ít câu thì chỉ nhắc khi đã quá hạn lâu.
+        if (!due.length || (due.length < BATCH && now - due[0].due < OVERDUE)) continue;
+        const msg = compose(state, due);
         await env.DB.put('m:' + id, JSON.stringify({ d: m.d, at: now, day, n: count + 1 }), { expirationTtl: 3 * 86400 });
         await sendAll(env, id, msg);
       } catch (e) { /* người này lỗi thì làm người khác */ }
