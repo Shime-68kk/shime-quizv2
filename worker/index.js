@@ -1,5 +1,6 @@
 // Máy chủ của Shime (Cloudflare Worker). Trang tĩnh nằm ở public/, worker chỉ lo /api và lịch nhắc.
 //   GET  /api/config              → khoá công khai VAPID
+//   POST /api/login               → { name, pin, create? } → { id, state } | 401 sai mã | 404 chưa có tên | 423 tạm khoá
 //   GET  /api/state/{mã}          → tiến độ đã lưu
 //   PUT  /api/state/{mã}          → lưu tiến độ (máy tự gộp trước khi gửi)
 //   POST /api/push/{mã}           → lưu địa chỉ nhận thông báo của một máy
@@ -10,7 +11,8 @@
 // (câu đã chắc không tự gửi thông báo), nên mỗi lần cron chỉ cần một lệnh list.
 // Không dồn nén: học xong được nghỉ ít nhất 2 tiếng; gom đủ 3 câu mới nhắc (hoặc 1–2 câu đã quá hạn 6 tiếng);
 // hai lần nhắc cách nhau ít nhất 3 tiếng, tối đa 3 lần một ngày; không báo 22:00–6:30.
-// KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất.
+// KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất,
+//     n:{tên đã chuẩn hoá} = mã tài khoản của tên đó (mỗi tên một tài khoản), f:{tên} = số lần nhập sai mã.
 // Khoá bí mật VAPID là secret VAPID_JWK (xem README.md).
 import { TOPIC_OF } from './topics.js';
 
@@ -152,12 +154,71 @@ async function remindAll(env) {
   } while (cursor);
 }
 
+// ---------- đăng nhập: mỗi tên một tài khoản ----------
+// Tên chuẩn hoá: bỏ dấu, chữ thường, gộp khoảng trắng (giống fold() trong public/app.js), nên "Vy", "vy", "Vỹ" là một.
+const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim().replace(/\s+/g, ' ');
+// Mã tài khoản = băm (tên, mã bí mật), giống makeId() trong public/app.js.
+async function makeId(key, pin) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('shime|' + key + '|' + pin)));
+  const a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  return Array.from(h.slice(0, 12), (x) => a[x % 36]).join('');
+}
+const MAX_FAIL = 8, LOCK = 15 * 60;
+async function login(req, env) {
+  let b;
+  try { b = await req.json(); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
+  const key = fold(b && b.name || '');
+  const pin = String(b && b.pin || '');
+  if (!key || key.length > 40 || !/^[0-9]{4}$/.test(pin)) return json({ error: 'sai định dạng' }, 400);
+  const fails = Number(await env.DB.get('f:' + key)) || 0;
+  if (fails >= MAX_FAIL) return json({ error: 'locked' }, 423);
+  const id = await makeId(key, pin);
+  const owner = await env.DB.get('n:' + key);
+  const read = async () => JSON.parse((await env.DB.get('u:' + id)) || 'null');
+  if (owner) {
+    if (owner !== id) {
+      await env.DB.put('f:' + key, String(fails + 1), { expirationTtl: LOCK });
+      return json({ error: 'wrong-pin', left: MAX_FAIL - fails - 1 }, 401);
+    }
+    if (fails) await env.DB.delete('f:' + key);
+    return json({ id, state: await read() });
+  }
+  // Tài khoản tạo trước khi có danh sách tên: ai đăng nhập đúng đầu tiên thì nhận tên đó.
+  const old = await read();
+  if (old) { await env.DB.put('n:' + key, id); return json({ id, state: old }); }
+  // Tên chưa có trong danh sách nhưng có thể là tài khoản cũ đăng nhập bằng mã khác: dò lại
+  // các tài khoản cũ theo tên đã lưu, để không ai "chiếm" mất tên của người khác.
+  const taken = await findOldOwner(env, key);
+  if (taken) {
+    await env.DB.put('n:' + key, taken);
+    await env.DB.put('f:' + key, String(fails + 1), { expirationTtl: LOCK });
+    return json({ error: 'wrong-pin', left: MAX_FAIL - fails - 1 }, 401);
+  }
+  if (!b.create) return json({ error: 'not-found' }, 404);
+  await env.DB.put('n:' + key, id);
+  return json({ id, state: null, created: true });
+}
+
+async function findOldOwner(env, key) {
+  let cursor;
+  do {
+    const page = await env.DB.list({ prefix: 'u:', cursor });
+    for (const k of page.keys) {
+      const st = JSON.parse((await env.DB.get(k.name)) || 'null');
+      if (st && st.name && fold(st.name) === key) return k.name.slice(2);
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return null;
+}
+
 const json = (data, status) => new Response(JSON.stringify(data), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 
 async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, what, id, extra] = parts;
   if (what === 'config' && req.method === 'GET') return json({ vapid: env.VAPID_PUBLIC });
+  if (what === 'login' && req.method === 'POST') return login(req, env);
   if (!id || !ID.test(id)) return json({ error: 'mã không hợp lệ' }, 400);
 
   if (what === 'state') {

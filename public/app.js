@@ -704,8 +704,8 @@
   async function disablePush() {
     S.settings.remindOn = false; touchSettings();
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
       if (sub) {
         await fetch(API + '/push/' + S.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
         await sub.unsubscribe();
@@ -751,14 +751,8 @@
     return syncing;
   }
   // ---------- đăng nhập: tên + mã bí mật 4 số ----------
-  // Mã tiến độ sinh ra từ tên (bỏ dấu, không phân biệt hoa thường) và mã bí mật,
-  // nên máy nào nhập đúng hai thứ này cũng ra cùng một tiến độ. Không cần tài khoản hay email.
-  async function makeId(name, pin) {
-    const text = 'shime|' + fold(name).trim().replace(/\s+/g, ' ') + '|' + pin;
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-    const a = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    return Array.from(h.slice(0, 12), (x) => a[x % 36]).join('');
-  }
+  // Máy chủ giữ danh sách tên: tên đã có người dùng thì phải nhập đúng mã, sai mã chỉ báo lỗi,
+  // không tạo tài khoản mới. Tên mới thì hỏi lại ngay trên màn hình trước khi tạo.
   function viewLogin() {
     mount(`<div class="app login">
       <header class="top">${logo}${themeBtn()}</header>
@@ -770,40 +764,63 @@
       <form id="login" class="group login-form" autocomplete="off">
         <label><span>Tên của em</span><input class="field" name="name" value="${esc(S.name || '')}" placeholder="Ví dụ: Vy" maxlength="20" required></label>
         <label><span>Mã bí mật (4 số)</span><input class="field pin" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required></label>
+        <div id="login-msg" class="login-msg" role="alert" hidden></div>
         <button class="btn block" type="submit">Vào học ${icon('arrow', 18, 2.4)}</button>
       </form>
       <p class="muted" style="font-size:14px;text-align:center">Nhớ kĩ mã này nhé. Quên mã là không mở lại được tiến độ cũ.</p>
     </div>`);
   }
-  async function login(name, pin) {
-    const btn = $('#login button');
+  function loginMsg(html, kind) {
+    const m = $('#login-msg');
+    if (!m) return;
+    m.className = 'login-msg ' + (kind || 'err');
+    m.innerHTML = html;
+    m.hidden = !html;
+  }
+  async function login(name, pin, create) {
+    const btn = $('#login button[type=submit]');
     btn.disabled = true;
+    let r, res;
     try {
-      const id = await makeId(name, pin);
-      const r = await fetch(API + '/state/' + id, { cache: 'no-store' });
-      let remote = null;
-      if (r.ok) remote = await r.json();
-      else if (r.status !== 404) throw new Error(r.status);
-      if (!remote && !confirm('Chưa có ai học với tên "' + name + '" và mã này.\nTạo tiến độ mới?\n\n(Nếu em đã học ở máy khác thì bấm Huỷ và kiểm tra lại mã.)')) { btn.disabled = false; return; }
-      // Tiến độ đã làm trên máy này trước khi đăng nhập được gộp vào luôn.
-      const mine = Object.assign({}, S, { id, name, login: true });
-      S = remote ? Object.assign(mine, merge(mine, remote), { id, login: true, name: remote.name || name }) : mine;
-      S.settingsAt = S.settingsAt || now();
-      persist(); applyTheme();
-      await sync();
-      toast(remote ? 'Chào mừng em quay lại!' : 'Đã tạo xong, học thôi!');
-      go('#/');
+      r = await fetch(API + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pin, create: !!create }) });
+      res = await r.json();
     } catch (e) {
-      toast('Cần có mạng để đăng nhập, thử lại nhé');
       btn.disabled = false;
+      return loginMsg('Cần có mạng để đăng nhập, em thử lại nhé.');
     }
+    btn.disabled = false;
+    const pinBox = $('#login [name=pin]');
+    if (r.status === 401) {
+      pinBox.value = ''; pinBox.focus();
+      return loginMsg(`<b>Mã bí mật chưa đúng.</b> ${res.left > 0 ? 'Em còn ' + res.left + ' lần thử.' : ''}
+        <span>Nếu tên này là của bạn khác, em thêm lớp vào sau tên, ví dụ “${esc(name)} 6A”.</span>`);
+    }
+    if (r.status === 423) {
+      pinBox.value = '';
+      return loginMsg('<b>Nhập sai nhiều lần quá.</b> Em đợi khoảng 15 phút rồi thử lại nhé.');
+    }
+    if (r.status === 404) {
+      return loginMsg(`<b>Chưa có ai tên “${esc(name)}”.</b> Em muốn tạo tài khoản mới với mã này không?
+        <span>Nếu em đã học ở máy khác rồi thì kiểm tra lại tên nhé.</span>
+        <div class="btn-row"><button type="button" class="btn" data-act="login-create">Tạo tài khoản mới</button><button type="button" class="btn line" data-act="login-retry">Nhập lại</button></div>`, 'ask');
+    }
+    if (!r.ok || !res.id) return loginMsg('Có lỗi xảy ra, em thử lại nhé.');
+    const id = res.id, remote = res.state;
+    // Tiến độ đã làm trên máy này trước khi đăng nhập được gộp vào luôn.
+    const mine = Object.assign({}, S, { id, name, login: true });
+    S = remote ? Object.assign(mine, merge(mine, remote), { id, login: true, name: remote.name || name }) : mine;
+    S.settingsAt = S.settingsAt || now();
+    persist(); applyTheme();
+    await sync();
+    toast(remote ? 'Chào mừng em quay lại!' : 'Đã tạo xong, học thôi!');
+    go('#/');
   }
   async function logout() {
     if (!confirm('Đăng xuất khỏi máy này?\nTiến độ vẫn được giữ trên mạng, đăng nhập lại là có.')) return;
     await sync();
     try { // máy này thôi nhận thông báo, các máy khác vẫn nhận
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
       if (sub) { await fetch(API + '/push/' + S.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
     } catch (e) { /* bỏ qua */ }
     const keep = { settings: Object.assign({}, S.settings, { remindOn: false }) };
@@ -822,9 +839,12 @@
     const name = String(f.get('name') || '').trim();
     const pin = String(f.get('pin') || '').trim();
     if (!name) return toast('Em nhập tên nhé');
-    if (!/^[0-9]{4}$/.test(pin)) return toast('Mã bí mật gồm đúng 4 chữ số');
+    if (!/^[0-9]{4}$/.test(pin)) return loginMsg('Mã bí mật gồm đúng 4 chữ số.');
+    loginMsg('');
     login(name, pin);
   });
+  // Sửa tên/mã thì bỏ câu hỏi cũ đi, tránh bấm "Tạo" cho một tên khác.
+  document.addEventListener('input', (e) => { if (e.target.closest('#login') && $('#login-msg.ask')) loginMsg(''); });
 
   // ---------- sự kiện ----------
   document.addEventListener('click', async (e) => {
@@ -859,6 +879,10 @@
     } else if (act === 'hide-install') { S.hideInstall = true; persist(); a.closest('.note').remove(); }
     else if (act === 'open') toggleLib(a.closest('.lib-item'));
     else if (act === 'logout') logout();
+    else if (act === 'login-create') {
+      const f = new FormData($('#login'));
+      login(String(f.get('name') || '').trim(), String(f.get('pin') || '').trim(), true);
+    } else if (act === 'login-retry') { loginMsg(''); const n = $('#login [name=name]'); n.focus(); n.select(); }
     else if (act === 'add-subject' || act === 'drop-subject') {
       const sid = a.dataset.sid;
       const list = S.settings.subjects.filter((x) => x !== sid);

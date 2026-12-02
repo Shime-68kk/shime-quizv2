@@ -323,6 +323,14 @@ mark { background: var(--warn-soft); color: inherit; border-radius: 3px; padding
 .login-form .field { width: 100%; height: 52px; font-size: 18px; padding: 0 14px; border-radius: 14px; }
 .login-form .field:focus { outline: none; border-color: var(--acc); }
 .login-form .pin { letter-spacing: .5em; font-weight: 700; }
+.login-msg { border-radius: 14px; padding: 12px 14px; font-size: 15px; line-height: 1.5; color: var(--ink); }
+.login-msg[hidden] { display: none; }
+.login-msg.err { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.login-msg.ask { background: var(--warn-soft); }
+.login-msg b { display: block; }
+.login-msg span { display: block; margin-top: 4px; color: var(--ink-2); font-size: 14px; }
+.login-msg .btn-row { margin-top: 12px; }
+.login-msg .btn-row .btn { flex: 1 1 auto; height: 44px; padding: 0 16px; font-size: 15px; }
 
 /* ---------- các môn ---------- */
 .subjects { display: grid; gap: 12px; }
