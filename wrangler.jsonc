@@ -12,8 +12,8 @@
   },
   // Kho lưu tiến độ (tạo bằng: npx wrangler kv namespace create shime-quizv2-data)
   "kv_namespaces": [{ "binding": "DB", "id": "c43af3184c9d4086bf8fec568a46b26a" }],
-  // Mỗi giờ xem có ai cần nhắc ôn không
-  "triggers": { "crons": ["0 * * * *"] },
+  // Mỗi 5 phút xem câu của ai vừa đến hạn ôn lại (theo FSRS) để báo
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "VAPID_PUBLIC": "BOXQUs7A3Q99bLYVEYm7lSf5TkDjEE3ghv9aJNutzDL1o80aif4xD0TMSjq8IJTbtljrAYc0Re_0ghdq4s5KQtg",
     "SUBJECT": "https://shime-quizv2.luongquang060804.workers.dev"

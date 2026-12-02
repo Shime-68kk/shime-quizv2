@@ -5,8 +5,12 @@
 //   POST /api/push/{mã}           → lưu địa chỉ nhận thông báo của một máy
 //   DELETE /api/push/{mã}         → gỡ địa chỉ nhận
 //   POST /api/push/{mã}/test      → gửi thử một thông báo
-// Mỗi giờ (cron) worker xem ai có câu đến hạn và đúng giờ nhắc của người đó thì gửi một thông báo, mỗi ngày tối đa một lần.
-// KV: u:{mã} = tiến độ, p:{mã} = danh sách máy nhận, m:{mã} = ngày đã nhắc gần nhất.
+// Nhắc ôn theo FSRS: mỗi 5 phút (cron) worker xem câu nào của ai vừa đến hạn ôn lại thì báo ngay,
+// không theo giờ cố định. Lúc lưu tiến độ, worker ghi kèm vào metadata của khoá u:{mã} thời điểm câu
+// sớm nhất đến hạn, nên mỗi lần cron chỉ cần một lệnh list là biết ai cần nhắc.
+// Không làm phiền: không báo 22:00–6:30 (giờ của máy học sinh), không báo khi đang mở app,
+// một đợt câu đến hạn chỉ báo một lần, bỏ qua thì 3 tiếng sau nhắc lại, tối đa 6 lần một ngày.
+// KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất.
 // Khoá bí mật VAPID là secret VAPID_JWK (xem README.md).
 import { TOPIC_OF } from './topics.js';
 
@@ -80,19 +84,33 @@ async function sendAll(env, id, msg) {
   return sent;
 }
 
-// Soạn lời nhắc từ các câu đến hạn.
+const QUIET_FROM = 22 * 60, QUIET_TO = 6 * 60 + 30; // phút trong ngày
+const REPEAT = 3 * 3600000, MAX_PER_DAY = 6, ACTIVE = 4 * 60000;
+
+// Câu sớm nhất đến hạn (chỉ các môn đang học) để ghi vào metadata.
+function earliestDue(state) {
+  const subs = state.settings && Array.isArray(state.settings.subjects) ? state.settings.subjects : null;
+  let d = 0;
+  for (const [id, c] of Object.entries(state.cards || {})) {
+    if (!c || !c.reps || !c.due || !TOPIC_OF[id] || (subs && !subs.includes(id.split(':')[0]))) continue;
+    if (!d || c.due < d) d = c.due;
+  }
+  return d;
+}
+
+// Soạn lời nhắc từ các câu đến hạn (gộp cả những câu sắp đến hạn trong 15 phút tới).
 function compose(state, now) {
   // Chỉ tính các môn em đang học (bỏ môn ra thì thôi nhắc).
   const subs = state.settings && Array.isArray(state.settings.subjects) ? state.settings.subjects : null;
   const due = Object.entries(state.cards || {})
-    .filter(([id, c]) => c && c.reps && c.due <= now + 30 * 60000 && TOPIC_OF[id] && (!subs || subs.includes(id.split(':')[0])))
+    .filter(([id, c]) => c && c.reps && c.due <= now + 15 * 60000 && TOPIC_OF[id] && (!subs || subs.includes(id.split(':')[0])))
     .map(([id]) => id);
   if (!due.length) return null;
   const topics = [...new Set(due.map((id) => TOPIC_OF[id]))];
   const name = state.name || 'Vy';
   const mins = Math.max(2, Math.round(due.length * 0.4));
   return {
-    title: name + ' ơi, đến giờ ôn bài rồi',
+    title: name + ' ơi, đến lúc ôn lại rồi',
     body: due.length + ' câu đang chờ: ' + topics.slice(0, 2).join(', ') + (topics.length > 2 ? '…' : '') + '. Chỉ mất khoảng ' + mins + ' phút thôi.',
     url: '/#/mon/' + due[0].split(':')[0] + '/hoc/on-tap',
     tag: 'shime-nhac',
@@ -103,20 +121,24 @@ async function remindAll(env) {
   const now = Date.now();
   let cursor;
   do {
-    const page = await env.DB.list({ prefix: 'p:', cursor });
-    for (const { name: key } of page.keys) {
+    const page = await env.DB.list({ prefix: 'u:', cursor });
+    for (const { name: key, metadata: m } of page.keys) {
+      if (!m || !m.on || !m.d || m.d > now) continue; // chưa bật nhắc hoặc chưa có câu đến hạn
+      if (now - (m.a || 0) < ACTIVE) continue; // đang học trong app
       const id = key.slice(2);
       try {
-        const state = JSON.parse((await env.DB.get('u:' + id)) || 'null');
-        if (!state || !state.settings || !state.settings.remindOn) continue;
-        const tz = Number.isFinite(state.tz) ? state.tz : 420; // phút lệch so với UTC, mặc định giờ Việt Nam
-        const local = new Date(now + tz * 60000);
-        if (local.getUTCHours() !== Number(state.settings.remindHour ?? 19)) continue;
+        const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
+        const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
+        if (mins >= QUIET_FROM || mins < QUIET_TO) continue; // giờ ngủ
         const day = local.toISOString().slice(0, 10);
-        if ((await env.DB.get('m:' + id)) === day) continue;
-        const msg = compose(state, now);
+        const last = JSON.parse((await env.DB.get('m:' + id)) || '{}');
+        const count = last.day === day ? last.n || 0 : 0;
+        if (count >= MAX_PER_DAY) continue;
+        if (last.d === m.d && now - (last.at || 0) < REPEAT) continue; // đợt này báo rồi
+        const state = JSON.parse((await env.DB.get('u:' + id)) || 'null');
+        const msg = state && compose(state, now);
         if (!msg) continue;
-        await env.DB.put('m:' + id, day, { expirationTtl: 3 * 86400 });
+        await env.DB.put('m:' + id, JSON.stringify({ d: m.d, at: now, day, n: count + 1 }), { expirationTtl: 3 * 86400 });
         await sendAll(env, id, msg);
       } catch (e) { /* người này lỗi thì làm người khác */ }
     }
@@ -144,7 +166,8 @@ async function api(req, env, url) {
       try { data = JSON.parse(text); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
       if (!data || typeof data !== 'object' || typeof data.cards !== 'object') return json({ error: 'sai định dạng' }, 400);
       data.savedAt = Date.now();
-      await env.DB.put('u:' + id, JSON.stringify(data));
+      const metadata = { d: earliestDue(data), on: data.settings && data.settings.remindOn ? 1 : 0, a: data.savedAt, tz: Number.isFinite(data.tz) ? data.tz : 420 };
+      await env.DB.put('u:' + id, JSON.stringify(data), { metadata });
       return json({ ok: true, savedAt: data.savedAt });
     }
   }
@@ -152,7 +175,7 @@ async function api(req, env, url) {
   if (what === 'push') {
     if (extra === 'test' && req.method === 'POST') {
       const state = JSON.parse((await env.DB.get('u:' + id)) || '{}');
-      const sent = await sendAll(env, id, { title: 'Shime đây!', body: 'Thông báo đã bật. Shime sẽ nhắc ' + (state.name || 'em') + ' ôn bài lúc ' + ((state.settings && state.settings.remindHour) ?? 19) + ':00 những hôm có câu cần ôn.', url: '/', tag: 'shime-thu' });
+      const sent = await sendAll(env, id, { title: 'Shime đây!', body: 'Thông báo đã bật. Câu nào sắp quên, Shime sẽ báo ' + (state.name || 'em') + ' đúng lúc cần ôn lại.', url: '/', tag: 'shime-thu' });
       return json({ sent }, sent ? 200 : 404);
     }
     let body;

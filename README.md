@@ -8,7 +8,7 @@ Web app (PWA) ôn 50 câu trắc nghiệm đề cương học kì I môn Khoa h�
 - **FSRS-5** (`public/fsrs.js`) tự chấm từng câu: sai → Quên; đúng nhưng dùng gợi ý hoặc nghĩ lâu → Khó; bình thường → Được; nhanh và chắc → Dễ. Từ đó hẹn ngày ôn lại (tối đa 21 ngày; nếu đặt ngày thi thì kéo về tối hôm trước ngày thi).
 - Trang chủ chỉ hiện: hôm nay cần ôn gì, vườn kiến thức (50 chấm màu), mức của từng phần bằng chữ.
 - **Thư viện**: tìm kiếm (gõ không dấu cũng được), lọc theo phần, xem đáp án và giải thích.
-- **Cài đặt**: nền sáng/tối/tự động, 4 màu, giờ nhắc, ngày thi, mã tiến độ để dùng tiếp trên máy khác.
+- **Cài đặt**: nền sáng/tối/tự động, 4 màu, ngày thi (trong trang môn), mã tiến độ để dùng tiếp trên máy khác.
 
 ## Cấu trúc
 ```

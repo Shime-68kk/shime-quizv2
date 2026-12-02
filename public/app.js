@@ -68,7 +68,7 @@
   // ---------- dữ liệu trên máy ----------
   const newId = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; const r = crypto.getRandomValues(new Uint8Array(10)); for (const x of r) s += a[x % a.length]; return s; };
   function blank() {
-    return { v: 1, id: newId(), name: 'Vy', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, remindHour: 19, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1) }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
+    return { v: 1, id: newId(), name: 'Vy', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1) }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
   }
   let S;
   try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { S = blank(); }
@@ -143,19 +143,24 @@
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - today) / F.DAY);
     const hm = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+    const mins = Math.round((ts - now()) / 60000);
+    if (mins <= 1) return 'ngay bây giờ';
+    if (mins < 60) return 'khoảng ' + mins + ' phút nữa';
     if (diff <= 0) return 'hôm nay, ' + hm;
-    if (diff === 1) return 'ngày mai';
-    if (diff < 7) return DOW[d.getDay()] + ' này';
+    if (diff === 1) return 'ngày mai, ' + hm;
+    if (diff < 7) return DOW[d.getDay()] + ' này, ' + hm;
     return DOW[d.getDay()] + ', ' + d.getDate() + '/' + (d.getMonth() + 1);
   }
-  // Lúc sẽ được nhắc: giờ nhắc đầu tiên sau khi câu đến hạn.
-  function remindAt(due) {
-    const h = S.settings.remindHour;
+  // Lúc Shime sẽ báo: đúng lúc câu đến hạn (FSRS), trừ giờ ngủ 22:00–6:30 thì dời sang 6:30 sáng.
+  // Giống quy tắc trong worker/index.js.
+  function notifyAt(due) {
     const d = new Date(due);
-    const r = new Date(due); r.setHours(h, 0, 0, 0);
-    if (r < d) r.setDate(r.getDate() + 1);
-    return r.getTime();
+    const m = d.getHours() * 60 + d.getMinutes();
+    if (m >= 22 * 60) { d.setDate(d.getDate() + 1); d.setHours(6, 30, 0, 0); }
+    else if (m < 6 * 60 + 30) d.setHours(6, 30, 0, 0);
+    return d.getTime();
   }
+  const nextLine = (nd) => S.settings.remindOn ? 'Đến lúc đó Shime sẽ tự báo em.' : 'Bật “Nhắc ôn bài” trong Cài đặt để Shime báo đúng lúc.';
   function examDays() {
     const ex = S.settings.exams[SID];
     if (!ex) return null;
@@ -208,15 +213,21 @@
         <div class="eyebrow">${firstTime ? 'Bắt đầu thôi' : 'Phần tiếp theo'}</div>
         <h2>${esc(fresh.name)}</h2>
         <p>Đọc mẹo nhanh trong một phút rồi làm ${byTopic(fresh.id).length} câu.</p>
-        <a class="btn" href="${base()}/phan/${fresh.id}">Học phần này ${icon('arrow', 18, 2.4)}</a>
+        <div class="btn-row">
+          <a class="btn" href="${base()}/phan/${fresh.id}">Học phần này ${icon('arrow', 18, 2.4)}</a>
+          <a class="btn line" href="${base()}/hoc/tat-ca">Làm cả môn</a>
+        </div>
       </section>`;
     } else {
       const nd = nextDue();
       today = `<section class="today calm">
-        <div class="eyebrow muted">Hôm nay</div>
-        <h2>Xong rồi, giỏi lắm!</h2>
-        <p class="muted">${nd ? 'Lần ôn tới: ' + whenText(remindAt(nd)) + '.' : ''} ${S.settings.remindOn ? 'Shime sẽ nhắc em.' : ''}</p>
-        <a class="btn" href="${base()}/hoc/cau-yeu">Luyện thêm câu khó ${icon('arrow', 18, 2.4)}</a>
+        <div class="eyebrow muted">Chưa đến lúc ôn lại</div>
+        <h2>${nd ? 'Lần ôn tới: ' + whenText(notifyAt(nd)) : 'Em đã học hết các phần'}</h2>
+        <p class="muted">${nd ? nextLine(nd) + ' ' : ''}Muốn học thêm thì cứ làm tiếp nhé.</p>
+        <div class="btn-row">
+          <a class="btn" href="${base()}/hoc/on-truoc">Ôn trước ${icon('arrow', 18, 2.4)}</a>
+          <a class="btn line" href="${base()}/hoc/tat-ca">Làm cả môn</a>
+        </div>
       </section>`;
     }
 
@@ -284,7 +295,14 @@
       const fresh = list.find((x) => !x.lv.some((l) => l > 0));
       today = fresh
         ? `<section class="today"><span class="deco">${icon(fresh.d.icon || 'book', 130, 1.4)}</span><div class="eyebrow">Bắt đầu thôi</div><h2>${esc(fresh.d.name)}</h2><p>${fresh.d.questions.length} câu, chia thành ${fresh.d.topics.length} phần nhỏ.</p><a class="btn" href="#/mon/${fresh.sid}">Vào học ${icon('arrow', 18, 2.4)}</a></section>`
-        : `<section class="today calm"><div class="eyebrow muted">Hôm nay</div><h2>Xong hết rồi, giỏi lắm!</h2><p class="muted">${nds.length ? 'Lần ôn tới: ' + whenText(remindAt(Math.min(...nds))) + '.' : ''} ${S.settings.remindOn ? 'Shime sẽ nhắc em.' : ''}</p></section>`;
+        : (() => {
+          const pick = list.find((x) => x.sid === S.lastSubject) || list[0];
+          return `<section class="today calm"><div class="eyebrow muted">Chưa đến lúc ôn lại</div>
+            <h2>${nds.length ? 'Lần ôn tới: ' + whenText(notifyAt(Math.min(...nds))) : 'Em đã học hết các phần'}</h2>
+            <p class="muted">${nds.length ? nextLine() + ' ' : ''}Muốn học thêm thì cứ ôn trước, không sao cả.</p>
+            <div class="btn-row"><a class="btn" href="#/mon/${pick.sid}/hoc/on-truoc">Ôn trước ${esc(pick.d.short)} ${icon('arrow', 18, 2.4)}</a>
+            <a class="btn line" href="#/mon/${pick.sid}/hoc/tat-ca">Làm cả môn</a></div></section>`;
+        })();
     }
     const install = ios && !standalone && !S.hideInstall ? `<div class="note">${icon('plus', 22)}<div><b>Thêm Shime vào màn hình chính</b>Để Shime nhắc em ôn bài đúng lúc. Bấm ${icon('share', 14)} Chia sẻ → “Thêm vào MH chính”.</div><button data-act="hide-install" aria-label="Ẩn">${icon('x', 18)}</button></div>` : '';
     const cards = list.map((x) => `<a class="subject ${x.due ? 'due' : ''}" href="#/mon/${x.sid}">
@@ -347,6 +365,13 @@
       ids = dueIds().slice(0, 12);
       title = 'Ôn tập hôm nay';
       if (!ids.length) ids = weakest(8);
+    } else if (mode === 'on-truoc') {
+      // Ôn trước: những câu sắp đến hạn nhất (FSRS vẫn tính đúng khi ôn sớm).
+      ids = ORDER.filter((id) => card(id) && card(id).reps).sort((a, b) => card(a).due - card(b).due).slice(0, 10);
+      title = 'Ôn trước';
+      if (!ids.length) ids = ORDER.slice(0, 10);
+    } else if (mode === 'tat-ca') {
+      ids = ORDER.slice(); title = 'Cả môn ' + (D.short || D.name);
     } else if (mode === 'cau-yeu') {
       ids = weakest(8); title = 'Luyện câu khó';
       if (!ids.length) ids = shuffle(ORDER).slice(0, 8);
@@ -505,10 +530,10 @@
         <div><b>${icon('check', 18)} Làm chắc</b><span>${sure.length} câu</span></div>
         <div><b>${icon('sprout', 18)} Cần ôn thêm</b><span>${weak.length} câu</span></div>
       </div>
-      ${nd ? `<div class="next-time">${icon('bell', 24)}<div><b>Lần ôn tới: ${whenText(remindAt(nd))}</b><div class="muted" style="font-size:14px">${S.settings.remindOn ? 'Shime sẽ gửi thông báo nhắc em.' : 'Bật “Nhắc ôn” trong Cài đặt để không quên nhé.'}</div></div></div>` : ''}
+      ${nd ? `<div class="next-time">${icon('bell', 24)}<div><b>Lần ôn tới: ${whenText(notifyAt(nd))}</b><div class="muted" style="font-size:14px">${nextLine()}</div></div></div>` : ''}
       ${weak.length ? `<div class="review-list">${weak.slice(0, 6).map((id) => `<div>${esc(Q[id].q.split('\n')[0])}</div>`).join('')}</div>` : ''}
       <div style="display:grid;gap:10px">
-        <a class="btn block" href="${base()}">Về trang môn học</a>
+        <a class="btn block" href="${base()}">Học tiếp</a>
         ${weak.length ? `<a class="btn block line" href="${base()}/hoc/cau-yeu">Luyện lại câu khó</a>` : ''}
       </div>
     </div>`);
@@ -589,10 +614,9 @@
       install: 'Trên iPhone, cần thêm Shime vào màn hình chính rồi mở từ đó mới bật được.',
       unsupported: 'Trình duyệt này chưa hỗ trợ thông báo.',
       denied: 'Em đã chặn thông báo. Mở Cài đặt của máy → Thông báo → Shime để bật lại.',
-      on: 'Shime nhắc khi có câu cần ôn.',
-      off: 'Nhắc em ôn đúng lúc sắp quên.',
+      on: 'Câu nào sắp quên, Shime báo đúng lúc cần ôn. Không báo từ 22:00 đến 6:30.',
+      off: 'Shime tự tính lúc em sắp quên và báo đúng lúc đó.',
     }[ps];
-    const hours = Array.from({ length: 16 }, (_, i) => i + 6);
     mount(`<div class="app">
       <header class="top"><div class="brand">Cài đặt</div></header>
       <div class="group">
@@ -604,8 +628,6 @@
       <div class="group">
         <div class="row"><div class="lab"><b>Nhắc ôn bài</b><span>${pushNote}</span></div>
           <button class="switch ${ps === 'on' ? 'on' : ''}" id="push" role="switch" aria-checked="${ps === 'on'}" aria-label="Nhắc ôn bài" ${ps === 'unsupported' || ps === 'install' ? 'disabled style="opacity:.4"' : ''}></button></div>
-        <div class="row"><div class="lab"><b>Giờ nhắc</b><span>Mỗi ngày, chỉ khi có câu cần ôn</span></div>
-          <select class="field" id="hour">${hours.map((h) => `<option value="${h}" ${st.remindHour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select></div>
         ${ps === 'on' ? `<div class="row"><div class="lab"><b>Thử thông báo</b></div><button class="btn soft" style="height:40px" data-act="test-push">Gửi thử</button></div>` : ''}
       </div>
       <div class="group">
@@ -621,7 +643,6 @@
       </div>
       <p class="muted" style="text-align:center;font-size:13px">Shime · ${mySubjects().map((x) => esc(SUBJ[x].short)).join(' · ')}</p>
     </div>${tabbar('set')}`);
-    $('#hour').addEventListener('change', (e) => { st.remindHour = Number(e.target.value); touchSettings(); toast('Shime sẽ nhắc lúc ' + st.remindHour + ':00'); });
   }
   function touchSettings() { S.settingsAt = now(); S.updatedAt = now(); persist(); applyTheme(); syncSoon(); }
 

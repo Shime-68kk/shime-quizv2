@@ -404,3 +404,7 @@ input, select, .field { font-size: 16px; } /* dưới 16px iPhone tự phóng to
   .tabbar { bottom: 6px; }
   .feedback { max-height: 85dvh; }
 }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.today:not(.calm) .btn.line { background: transparent; color: var(--acc-ink); border-color: currentColor; opacity: .9; }
+.today .btn-row .btn { height: 48px; padding: 0 18px; }
+.today.calm .btn.line { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
