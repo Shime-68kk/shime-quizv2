@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shime-vy",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Tạo bằng: npx wrangler kv namespace create SHIME (rồi dán id vào đây)
+  "kv_namespaces": [{ "binding": "DB", "id": "THAY_BANG_ID_KV" }],
+  // Mỗi giờ xem có ai cần nhắc ôn không
+  "triggers": { "crons": ["0 * * * *"] },
+  "vars": {
+    "VAPID_PUBLIC": "BOXQUs7A3Q99bLYVEYm7lSf5TkDjEE3ghv9aJNutzDL1o80aif4xD0TMSjq8IJTbtljrAYc0Re_0ghdq4s5KQtg",
+    "SUBJECT": "https://shime-vy.luongquang060804.workers.dev"
+  },
+  "observability": { "enabled": true }
+}
