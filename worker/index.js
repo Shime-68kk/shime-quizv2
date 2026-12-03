@@ -11,7 +11,8 @@
 // (câu đã chắc không tự gửi thông báo), nên mỗi lần cron chỉ cần một lệnh list.
 // Không dồn nén: học xong được nghỉ ít nhất 2 tiếng; gom đủ 3 câu mới nhắc (hoặc 1–2 câu đã quá hạn 6 tiếng);
 // hai lần nhắc cách nhau ít nhất 3 tiếng, tối đa 3 lần một ngày; chỉ báo trong khung giờ vàng (WINDOWS):
-// ngày đi học 17:30–18:30, 19:30–21:30; cuối tuần 8:30–11:00, 15:00–17:30, 19:30–21:30. Giờ ngủ 22:00–7:00 không báo.
+// T2–T7 tối 19:30–21:30 (tối bận học thêm thì 17:30–18:30); Chủ nhật 8:30–11:00, 15:00–17:30, 19:30–21:30.
+// Giờ ngủ 22:00–7:00 không báo.
 // KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất,
 //     n:{tên đã chuẩn hoá} = mã tài khoản của tên đó (mỗi tên một tài khoản), f:{tên} = số lần nhập sai mã.
 // Khoá bí mật VAPID là secret VAPID_JWK (xem README.md).
@@ -88,16 +89,19 @@ async function sendAll(env, id, msg) {
 }
 
 // Khung giờ được nhắc (phút trong ngày, giờ địa phương), giống WINDOWS trong public/app.js.
-// Ngày đi học: không làm phiền lúc ở trường, giờ trưa; tan học nghỉ ngơi rồi mới nhắc. Xong 21:30 để thư giãn trước khi ngủ.
+// T2–T7 đi học (cấp 2 học cả thứ Bảy): chỉ nhắc nhẹ buổi tối, xong 21:30 để thư giãn trước khi ngủ.
+// busy = các thứ (0 = CN … 6 = T7) tối bận học thêm: hôm đó nhắc sớm, 17:30–18:30.
 const HM = (h, m) => h * 60 + (m || 0);
 const WINDOWS = {
-  school: [[HM(17, 30), HM(18, 30)], [HM(19, 30), HM(21, 30)]],
-  weekend: [[HM(8, 30), HM(11)], [HM(15), HM(17, 30)], [HM(19, 30), HM(21, 30)]],
+  school: [[HM(19, 30), HM(21, 30)]],
+  busy: [[HM(17, 30), HM(18, 30)]],
+  sunday: [[HM(8, 30), HM(11)], [HM(15), HM(17, 30)], [HM(19, 30), HM(21, 30)]],
 };
 // local: Date đã cộng múi giờ (đọc bằng getUTC*).
-const inWindow = (local) => {
+const inWindow = (local, busy) => {
   const dow = local.getUTCDay(), mins = local.getUTCHours() * 60 + local.getUTCMinutes();
-  return (dow === 0 || dow === 6 ? WINDOWS.weekend : WINDOWS.school).some(([a, b]) => mins >= a && mins < b);
+  const w = dow === 0 ? WINDOWS.sunday : Array.isArray(busy) && busy.includes(dow) ? WINDOWS.busy : WINDOWS.school;
+  return w.some(([a, b]) => mins >= a && mins < b);
 };
 const GAP = 3 * 3600000, MAX_PER_DAY = 3, REST = 2 * 3600000, AHEAD = 3600000, BATCH = 3, OVERDUE = 6 * 3600000;
 // Câu đã chắc (giống FSRS.mastered trong public/fsrs.js): nhớ bền ≥ 7 ngày, lần gần nhất đúng không gợi ý.
@@ -145,7 +149,7 @@ async function remindAll(env) {
       const id = key.slice(2);
       try {
         const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
-        if (!inWindow(local)) continue; // ngoài khung giờ vàng: đang ngủ, đang ở trường, đang nghỉ
+        if (!inWindow(local, m.b)) continue; // ngoài khung giờ vàng: đang ngủ, đang ở trường, đang nghỉ
         const day = local.toISOString().slice(0, 10);
         const last = JSON.parse((await env.DB.get('m:' + id)) || '{}');
         const count = last.day === day ? last.n || 0 : 0;
@@ -244,7 +248,8 @@ async function api(req, env, url) {
       try { data = JSON.parse(text); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
       if (!data || typeof data !== 'object' || typeof data.cards !== 'object') return json({ error: 'sai định dạng' }, 400);
       data.savedAt = Date.now();
-      const metadata = { d: earliestDue(data), on: data.settings && data.settings.remindOn ? 1 : 0, a: data.savedAt, tz: Number.isFinite(data.tz) ? data.tz : 420 };
+      const busy = data.settings && Array.isArray(data.settings.busy) ? data.settings.busy.filter((x) => Number.isInteger(x) && x >= 0 && x <= 6).slice(0, 7) : [];
+      const metadata = { d: earliestDue(data), on: data.settings && data.settings.remindOn ? 1 : 0, a: data.savedAt, tz: Number.isFinite(data.tz) ? data.tz : 420, b: busy };
       await env.DB.put('u:' + id, JSON.stringify(data), { metadata });
       return json({ ok: true, savedAt: data.savedAt });
     }

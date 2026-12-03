@@ -72,7 +72,7 @@
   // ---------- dữ liệu trên máy ----------
   const newId = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; const r = crypto.getRandomValues(new Uint8Array(10)); for (const x of r) s += a[x % a.length]; return s; };
   function blank() {
-    return { v: 1, id: newId(), name: 'Vy', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1) }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
+    return { v: 1, id: newId(), name: 'Vy', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1), busy: [] }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
   }
   let S;
   try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { S = blank(); }
@@ -167,18 +167,21 @@
   }
   // ---------- giờ học, giờ nghỉ (giống WINDOWS trong worker/index.js) ----------
   // 22:00–7:00 là giờ ngủ: không nhắc, không giục học. Shime chỉ nhắc trong các khung giờ vàng dưới đây.
-  //   Ngày đi học (T2–T6): đang ở trường và nghỉ trưa thì không làm phiền; tan học được nghỉ ngơi, ăn uống
-  //   rồi mới nhắc (17:30–18:30), buổi tối 19:30–21:30, xong còn nửa tiếng thư giãn trước khi ngủ.
-  //   Cuối tuần (T7, CN): sáng 8:30–11:00, chiều 15:00–17:30, tối 19:30–21:30; trưa để nghỉ.
+  //   Ngày đi học (T2–T7, cấp 2 học cả thứ Bảy): ban ngày ở trường, chiều có hôm học có hôm không, nên chỉ
+  //   nhắc nhẹ buổi tối 19:30–21:30, xong còn nửa tiếng thư giãn trước khi ngủ.
+  //   Tối bận học thêm (chọn trong Cài đặt): nhắc sớm hơn, 17:30–18:30, để tối không bị làm phiền.
+  //   Chủ nhật: sáng 8:30–11:00, chiều 15:00–17:30, tối 19:30–21:30; trưa để nghỉ.
   // Câu đến hạn ngoài khung thì chờ tới đầu khung kế tiếp mới báo (vài tiếng chậm hơn không làm quên bài,
   // ngủ một giấc còn giúp não cất bài vào trí nhớ lâu dài).
   const HM = (h, m) => h * 60 + (m || 0);
   const SLEEP_FROM = HM(22), SLEEP_TO = HM(7);
   const WINDOWS = {
-    school: [[HM(17, 30), HM(18, 30)], [HM(19, 30), HM(21, 30)]],
-    weekend: [[HM(8, 30), HM(11)], [HM(15), HM(17, 30)], [HM(19, 30), HM(21, 30)]],
+    school: [[HM(19, 30), HM(21, 30)]],
+    busy: [[HM(17, 30), HM(18, 30)]],
+    sunday: [[HM(8, 30), HM(11)], [HM(15), HM(17, 30)], [HM(19, 30), HM(21, 30)]],
   };
-  const windowsOn = (d) => (d.getDay() === 0 || d.getDay() === 6 ? WINDOWS.weekend : WINDOWS.school);
+  const busyDays = () => (Array.isArray(S.settings.busy) ? S.settings.busy : []);
+  const windowsOn = (d) => (d.getDay() === 0 ? WINDOWS.sunday : busyDays().includes(d.getDay()) ? WINDOWS.busy : WINDOWS.school);
   const minsOf = (d) => d.getHours() * 60 + d.getMinutes();
   const isNight = (t) => { const m = minsOf(new Date(t || now())); return m >= SLEEP_FROM || m < SLEEP_TO; };
   const fmtHM = (m) => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
@@ -230,7 +233,7 @@
   function nightCard(n, href) {
     const at = whenText(notifyAt(now() + 60000));
     const morning = minsOf(new Date()) < SLEEP_TO;
-    const later = S.settings.remindOn ? `Shime sẽ nhắc em ${at}.` : `Để ${morning ? 'chiều' : 'mai'} ôn tiếp nhé.`;
+    const later = S.settings.remindOn ? `Shime sẽ nhắc em ${at}.` : `Để ${morning ? 'tối' : 'mai'} ôn tiếp nhé.`;
     return `<section class="today calm night">
       <span class="deco">${icon(morning ? 'sun' : 'moon', 130, 1.4)}</span>
       <div class="eyebrow muted">${morning ? 'Còn sớm mà' : 'Giờ nghỉ rồi'}</div>
@@ -773,7 +776,7 @@
       install: 'Trên iPhone, cần thêm Shime vào màn hình chính rồi mở từ đó mới bật được.',
       unsupported: 'Trình duyệt này chưa hỗ trợ thông báo.',
       denied: 'Em đã chặn thông báo. Mở Cài đặt của máy → Thông báo → Shime để bật lại.',
-      on: 'Câu nào sắp quên, Shime báo vào khung giờ học gần nhất: ngày đi học 17:30–18:30 và 19:30–21:30; cuối tuần thêm buổi sáng, buổi chiều. Giờ ở trường, giờ trưa và từ 22:00 đến 7:00 không báo.',
+      on: 'Câu nào sắp quên, Shime nhắc nhẹ vào buổi tối (19:30–21:30); Chủ nhật thêm buổi sáng, buổi chiều. Ban ngày đi học và từ 22:00 đến 7:00 không báo.',
       off: 'Shime tự tính lúc em sắp quên và báo đúng lúc đó.',
     }[ps];
     mount(`<div class="app">
@@ -787,6 +790,8 @@
       <div class="group">
         <div class="row"><div class="lab"><b>Nhắc ôn bài</b><span>${pushNote}</span></div>
           <button class="switch ${ps === 'on' ? 'on' : ''}" id="push" role="switch" aria-checked="${ps === 'on'}" aria-label="Nhắc ôn bài" ${ps === 'unsupported' || ps === 'install' ? 'disabled style="opacity:.4"' : ''}></button></div>
+        <div class="row col"><div class="lab"><b>Tối bận học thêm</b><span>Những tối này Shime nhắc sớm hơn (17:30–18:30) để không làm phiền giờ học thêm.</span></div>
+          <div class="days">${[1, 2, 3, 4, 5, 6].map((d) => `<button data-act="busy-day" data-d="${d}" class="${busyDays().includes(d) ? 'on' : ''}" aria-pressed="${busyDays().includes(d)}">${['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d]}</button>`).join('')}</div></div>
         ${ps === 'on' ? `<div class="row"><div class="lab"><b>Thử thông báo</b></div><button class="btn soft" style="height:40px" data-act="test-push">Gửi thử</button></div>` : ''}
       </div>
       <div class="group">
@@ -1002,6 +1007,11 @@
     } else if (act === 'hide-install') { S.hideInstall = true; persist(); a.closest('.note').remove(); }
     else if (act === 'open') toggleLib(a.closest('.lib-item'));
     else if (act === 'logout') logout();
+    else if (act === 'busy-day') {
+      const d = Number(a.dataset.d), list = busyDays().filter((x) => x !== d);
+      if (!busyDays().includes(d)) list.push(d);
+      S.settings.busy = list.sort(); touchSettings(); viewSettings();
+    }
     else if (act === 'login-create') {
       const f = new FormData($('#login'));
       login(String(f.get('name') || '').trim(), String(f.get('pin') || '').trim(), true);
