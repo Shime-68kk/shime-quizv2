@@ -49,5 +49,21 @@ export const TOPIC_OF = {
  "khtn6:c45": "KHTN 6 – Tế bào lớn lên & sinh sản",
  "khtn6:c46": "KHTN 6 – Tế bào lớn lên & sinh sản",
  "khtn6:c47": "KHTN 6 – Tế bào lớn lên & sinh sản",
- "khtn6:c48": "KHTN 6 – Tế bào lớn lên & sinh sản"
+ "khtn6:c48": "KHTN 6 – Tế bào lớn lên & sinh sản",
+ "tienganh:e1": "Tiếng Anh – Tự mình & cố ý",
+ "tienganh:e2": "Tiếng Anh – Tự mình & cố ý",
+ "tienganh:e3": "Tiếng Anh – Tự mình & cố ý",
+ "tienganh:e4": "Tiếng Anh – Tự mình & cố ý",
+ "tienganh:e5": "Tiếng Anh – Bạn bè & cảm xúc",
+ "tienganh:e6": "Tiếng Anh – Bạn bè & cảm xúc",
+ "tienganh:e7": "Tiếng Anh – Bạn bè & cảm xúc",
+ "tienganh:e8": "Tiếng Anh – Bạn bè & cảm xúc",
+ "tienganh:e9": "Tiếng Anh – Bạn bè & cảm xúc",
+ "tienganh:e10": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e11": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e12": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e13": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e14": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e15": "Tiếng Anh – Cuộc sống hằng ngày",
+ "tienganh:e16": "Tiếng Anh – Cuộc sống hằng ngày"
 };
