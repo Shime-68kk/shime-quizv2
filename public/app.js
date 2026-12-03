@@ -141,7 +141,7 @@
       else if (avg < 2.7) word = 'Khá rồi';
       else word = 'Giỏi';
     }
-    if (due) word = 'Đến lúc ôn lại';
+    if (due) word = isNight() ? 'Để mai ôn lại' : 'Đến lúc ôn lại';
     return { ids, lv, avg, due, word };
   }
   const weakest = (n) => ORDER.filter((id) => card(id) && card(id).reps)
@@ -165,14 +165,35 @@
     if (diff < 7) return DOW[d.getDay()] + ' này, ' + hm;
     return DOW[d.getDay()] + ', ' + d.getDate() + '/' + (d.getMonth() + 1);
   }
-  // Lúc Shime sẽ báo: đúng lúc câu đến hạn (FSRS), trừ giờ ngủ 22:00–6:30 thì dời sang 6:30 sáng.
-  // Giống quy tắc trong worker/index.js.
+  // ---------- giờ học, giờ nghỉ (giống WINDOWS trong worker/index.js) ----------
+  // 22:00–7:00 là giờ ngủ: không nhắc, không giục học. Shime chỉ nhắc trong các khung giờ vàng dưới đây.
+  //   Ngày đi học (T2–T6): đang ở trường và nghỉ trưa thì không làm phiền; tan học được nghỉ ngơi, ăn uống
+  //   rồi mới nhắc (17:30–18:30), buổi tối 19:30–21:30, xong còn nửa tiếng thư giãn trước khi ngủ.
+  //   Cuối tuần (T7, CN): sáng 8:30–11:00, chiều 15:00–17:30, tối 19:30–21:30; trưa để nghỉ.
+  // Câu đến hạn ngoài khung thì chờ tới đầu khung kế tiếp mới báo (vài tiếng chậm hơn không làm quên bài,
+  // ngủ một giấc còn giúp não cất bài vào trí nhớ lâu dài).
+  const HM = (h, m) => h * 60 + (m || 0);
+  const SLEEP_FROM = HM(22), SLEEP_TO = HM(7);
+  const WINDOWS = {
+    school: [[HM(17, 30), HM(18, 30)], [HM(19, 30), HM(21, 30)]],
+    weekend: [[HM(8, 30), HM(11)], [HM(15), HM(17, 30)], [HM(19, 30), HM(21, 30)]],
+  };
+  const windowsOn = (d) => (d.getDay() === 0 || d.getDay() === 6 ? WINDOWS.weekend : WINDOWS.school);
+  const minsOf = (d) => d.getHours() * 60 + d.getMinutes();
+  const isNight = (t) => { const m = minsOf(new Date(t || now())); return m >= SLEEP_FROM || m < SLEEP_TO; };
+  const fmtHM = (m) => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+  // Lúc Shime sẽ báo: lúc câu đến hạn (FSRS), nếu rơi ngoài khung giờ vàng thì dời tới đầu khung kế tiếp.
   function notifyAt(due) {
-    const d = new Date(due);
-    const m = d.getHours() * 60 + d.getMinutes();
-    if (m >= 22 * 60) { d.setDate(d.getDate() + 1); d.setHours(6, 30, 0, 0); }
-    else if (m < 6 * 60 + 30) d.setHours(6, 30, 0, 0);
-    return d.getTime();
+    const t = Math.max(due, now());
+    const start = new Date(t); start.setHours(0, 0, 0, 0);
+    for (let k = 0; k < 8; k++) {
+      const day = new Date(start); day.setDate(start.getDate() + k);
+      for (const [a, b] of windowsOn(day)) {
+        const from = new Date(day).setHours(0, a, 0, 0), to = new Date(day).setHours(0, b, 0, 0);
+        if (t < to) return Math.max(t, from);
+      }
+    }
+    return t;
   }
   const nextLine = (nd) => S.settings.remindOn ? 'Đến lúc đó Shime sẽ tự báo em.' : 'Bật “Nhắc ôn bài” trong Cài đặt để Shime báo đúng lúc.';
   function examDays() {
@@ -205,13 +226,30 @@
     window.scrollTo(0, 0);
   }
 
+  // Ban đêm (22:00–7:00) không giục học: báo nhẹ nhàng là để mai, vẫn cho học nếu em muốn.
+  function nightCard(n, href) {
+    const at = whenText(notifyAt(now() + 60000));
+    const morning = minsOf(new Date()) < SLEEP_TO;
+    const later = S.settings.remindOn ? `Shime sẽ nhắc em ${at}.` : `Để ${morning ? 'chiều' : 'mai'} ôn tiếp nhé.`;
+    return `<section class="today calm night">
+      <span class="deco">${icon(morning ? 'sun' : 'moon', 130, 1.4)}</span>
+      <div class="eyebrow muted">${morning ? 'Còn sớm mà' : 'Giờ nghỉ rồi'}</div>
+      <h2>${morning ? 'Chưa cần ôn đâu em' : 'Đi ngủ thôi em!'}</h2>
+      <p class="muted">${n ? `${n} câu cần ôn cứ để ${morning ? 'sau' : 'mai'}, không quên đâu. ` : ''}${morning
+        ? 'Buổi sáng em cứ ăn sáng, chuẩn bị đi học thong thả.'
+        : 'Ngủ đủ giấc giúp não cất bài hôm nay vào trí nhớ lâu dài.'} ${n ? later : ''}</p>
+      <div class="btn-row"><a class="btn line" href="${href}">${n ? 'Vẫn ôn một chút' : 'Vẫn muốn học'}</a></div>
+    </section>`;
+  }
+
   // ---------- Trang một môn ----------
   function viewHome() {
     const due = dueIds();
     const fresh = D.topics.find((t) => !started(t.id));
     const days = examDays();
     let today;
-    if (due.length) {
+    if (isNight()) today = nightCard(due.length, base() + (due.length ? '/hoc/on-tap' : '/hoc/on-truoc'));
+    else if (due.length) {
       const names = [...new Set(due.map((id) => TOPIC[Q[id].t].name))];
       today = `<section class="today">
         <span class="deco">${icon('spark', 130, 1.4)}</span>
@@ -263,7 +301,7 @@
     const garden = ORDER.map((id) => `<i class="dot l${lvl(id)}" title="Câu ${Q[id].n}"></i>`).join('');
     const topics = D.topics.map((t) => {
       const info = topicInfo(t.id);
-      return `<a class="topic ${info.due ? 'due' : ''}" href="${base()}/phan/${t.id}">
+      return `<a class="topic ${info.due && !isNight() ? 'due' : ''}" href="${base()}/phan/${t.id}">
         <span class="ico">${icon(t.icon, 24)}</span>
         <span class="body"><span class="name">${esc(t.name)}</span>
           <span class="lvl" style="display:block">${info.word}</span>
@@ -305,7 +343,10 @@
     const hour = new Date().getHours();
     const greet = hour < 11 ? 'Chào buổi sáng' : hour < 14 ? 'Chào buổi trưa' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
     let today = '';
-    if (totalDue) {
+    if (list.length && isNight()) {
+      const top = list.slice().sort((a, b) => b.due - a.due)[0];
+      today = nightCard(totalDue, '#/mon/' + top.sid + (totalDue ? '/hoc/on-tap' : ''));
+    } else if (totalDue) {
       const top = list.filter((x) => x.due).sort((a, b) => b.due - a.due);
       today = `<section class="today">
         <span class="deco">${icon('spark', 130, 1.4)}</span>
@@ -329,10 +370,11 @@
         })();
     }
     const install = ios && !standalone && !S.hideInstall ? `<div class="note">${icon('plus', 22)}<div><b>Thêm Shime vào màn hình chính</b>Để Shime nhắc em ôn bài đúng lúc. Bấm ${icon('share', 14)} Chia sẻ → “Thêm vào MH chính”.</div><button data-act="hide-install" aria-label="Ẩn">${icon('x', 18)}</button></div>` : '';
-    const cards = list.map((x) => `<a class="subject ${x.due ? 'due' : ''}" href="#/mon/${x.sid}">
+    const night = isNight();
+    const cards = list.map((x) => `<a class="subject ${x.due && !night ? 'due' : ''}" href="#/mon/${x.sid}">
         <span class="ico">${icon(x.d.icon || 'book', 28)}</span>
         <span class="body"><span class="name">${esc(x.d.name)}</span>
-          <span class="lvl">${esc(x.word)}${x.days !== null && x.days >= 0 ? ' · thi ' + (x.days === 0 ? 'hôm nay' : 'sau ' + x.days + ' ngày') : ''}</span>
+          <span class="lvl">${esc(night && x.due ? x.due + ' câu để mai ôn' : x.word)}${x.days !== null && x.days >= 0 ? ' · thi ' + (x.days === 0 ? 'hôm nay' : 'sau ' + x.days + ' ngày') : ''}</span>
           <span class="mini">${x.lv.map((l) => `<i class="l${l}"></i>`).join('')}</span></span>
         <span class="go">${icon('arrow', 18)}</span></a>`).join('');
     mount(`<div class="app">
@@ -409,7 +451,7 @@
     } else if (Q[mode]) {
       ids = [mode]; title = 'Luyện một câu';
     } else return go(base());
-    ses = { mode, title, queue: ids.slice(), total: ids.length, cleared: new Set(), first: {}, idx: 0, cur: null };
+    ses = { mode, title, queue: ids.slice(), total: ids.length, cleared: new Set(), first: {}, idx: 0, cur: null, night: isNight() };
     nextQuestion();
   }
 
@@ -596,12 +638,22 @@
     const fb = $('.feedback'); if (fb) fb.remove();
     if (!ses) return;
     ses.idx += 1;
+    if (ses.idx < ses.queue.length && !ses.night && isNight()) { ses.night = true; return viewBreak(true); }
     if (ses.count && ses.count % BREAK_EVERY === 0 && ses.breakAt !== ses.count && ses.idx < ses.queue.length) return viewBreak();
     nextQuestion();
   }
   // Não chỉ tiếp thu được một lượng có hạn: cứ 15 câu mời nghỉ vài phút.
-  function viewBreak() {
+  function viewBreak(bedtime) {
     ses.breakAt = ses.count;
+    if (bedtime) return mount(`<div class="app done">
+      <div class="badge">${icon('moon', 56, 2.2)}</div>
+      <h1>Đã ${fmtHM(minsOf(new Date()))} rồi</h1>
+      <p class="sub">Muộn rồi, em đi ngủ thôi. Những câu đã làm được lưu lại hết, câu còn lại mai Shime nhắc em ôn tiếp.</p>
+      <div style="display:grid;gap:10px">
+        <button class="btn block" data-act="stop">Đi ngủ thôi</button>
+        <button class="btn block line" data-act="resume">Làm nốt mấy câu</button>
+      </div>
+    </div>`);
     mount(`<div class="app done">
       <div class="badge">${icon('sun', 56, 2.2)}</div>
       <h1>Nghỉ giải lao nhé!</h1>
@@ -721,7 +773,7 @@
       install: 'Trên iPhone, cần thêm Shime vào màn hình chính rồi mở từ đó mới bật được.',
       unsupported: 'Trình duyệt này chưa hỗ trợ thông báo.',
       denied: 'Em đã chặn thông báo. Mở Cài đặt của máy → Thông báo → Shime để bật lại.',
-      on: 'Câu nào sắp quên, Shime báo đúng lúc cần ôn. Không báo từ 22:00 đến 6:30.',
+      on: 'Câu nào sắp quên, Shime báo vào khung giờ học gần nhất: ngày đi học 17:30–18:30 và 19:30–21:30; cuối tuần thêm buổi sáng, buổi chiều. Giờ ở trường, giờ trưa và từ 22:00 đến 7:00 không báo.',
       off: 'Shime tự tính lúc em sắp quên và báo đúng lúc đó.',
     }[ps];
     mount(`<div class="app">
