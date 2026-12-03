@@ -61,6 +61,10 @@
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     share: '<path d="M12 15V3.5M8 7.5l4-4 4 4"/><path d="M6 11H5v9.5h14V11h-1"/>',
     plus: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+    drum: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 9.6v4.8M9.6 12h4.8M10.3 10.3l3.4 3.4M13.7 10.3l-3.4 3.4"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+    map: '<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4zM9 4v14M15 6v14"/>',
     sprout: '<path d="M12 21v-8"/><path d="M12 13c0-4.4 3-7 8-7 0 4.4-3 7-8 7z"/><path d="M12 15.5c0-3.4-2.4-5.5-6.5-5.5 0 3.4 2.4 5.5 6.5 5.5z"/>',
   };
   const icon = (n, s, w) => `<svg width="${s || 22}" height="${s || 22}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w || 2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -415,6 +419,7 @@
     const id = ses.queue[ses.idx];
     const q = Q[id];
     ses.cur = { id, order: shuffle([0, 1, 2, 3]), hint: false, out: -1, t0: performance.now(), hidden: 0, hiddenAt: 0, answered: false };
+    if (q.pairs) Object.assign(ses.cur, { slots: q.pairs.map(() => -1), pool: shuffle(q.pairs.map((_, i) => i)), sel: 0, fixed: [] });
     const lines = q.q.split('\n');
     const stem = lines.length > 2 ? lines[0] : q.q.replace(/\n/g, ' ');
     const list = lines.length > 2 ? lines.slice(1, -1) : [];
@@ -432,8 +437,9 @@
       ${list.length ? `<div class="q-list">${list.map((l) => `<div>${esc(l)}</div>`).join('')}</div>` : ''}
       ${ask ? `<div class="q-ask">${esc(ask)}</div>` : ''}
       <div id="hint"></div>
-      <div class="choices">${ses.cur.order.map((oi, k) => `<button class="choice" data-k="${k}" data-oi="${oi}"><span class="k">${'ABCD'[k]}</span><span>${esc(q.o[oi])}</span></button>`).join('')}</div>
+      ${q.pairs ? '<div id="match" class="match"></div>' : `<div class="choices">${ses.cur.order.map((oi, k) => `<button class="choice" data-k="${k}" data-oi="${oi}"><span class="k">${'ABCD'[k]}</span><span>${esc(q.o[oi])}</span></button>`).join('')}</div>`}
     </div>`);
+    if (q.pairs) renderMatch();
     // thanh tiến độ chạy tới vị trí hiện tại cho mượt
     requestAnimationFrame(() => { const b = $('.progress i'); if (b) b.style.width = pct + '%'; });
   }
@@ -443,6 +449,13 @@
     if (!c || c.answered || c.hint) return;
     const q = Q[c.id];
     c.hint = true;
+    if (q.pairs) { // gợi ý: điền sẵn một cặp đúng
+      const i = c.slots.findIndex((j, r) => j !== r);
+      if (i >= 0) { const o = c.slots.indexOf(i); if (o >= 0) c.slots[o] = -1; c.slots[i] = i; c.fixed.push(i); }
+      $('#hint').innerHTML = `<div class="hint-box">${icon('bulb', 20)}<span>${esc(q.hint)}</span></div>`;
+      $('[data-act="hint"]').disabled = true;
+      return renderMatch();
+    }
     const wrong = [0, 1, 2, 3].filter((i) => i !== q.a);
     c.out = wrong[Math.floor(Math.random() * wrong.length)];
     $('#hint').innerHTML = `<div class="hint-box">${icon('bulb', 20)}<span>${esc(q.hint)}</span></div>`;
@@ -451,7 +464,8 @@
   }
 
   // Tự chấm điểm FSRS: sai → Quên; đúng nhưng xem gợi ý hoặc nghĩ lâu → Khó; bình thường → Được; nhanh và chắc → Dễ.
-  function expected(q) { return 5000 + (q.q.length + q.o.join('').length) * 55; }
+  const qWords = (q) => q.q + ' ' + (q.pairs ? q.pairs.flat().join(' ') : q.o.join(' '));
+  function expected(q) { return q.pairs ? 6000 + qWords(q).length * 45 + q.pairs.length * 1500 : 5000 + (q.q.length + q.o.join('').length) * 55; }
   function grade(q, ok, ms, hint, isNew) {
     if (!ok) return 1;
     if (hint) return 2;
@@ -474,11 +488,19 @@
 
   function answer(k) {
     const c = ses && ses.cur;
-    if (!c || c.answered) return;
-    c.answered = true;
+    if (!c || c.answered || Q[c.id].pairs) return;
     const q = Q[c.id];
-    const oi = c.order[k];
-    const ok = oi === q.a;
+    const ok = c.order[k] === q.a;
+    settle(ok);
+    const right = c.order.indexOf(q.a);
+    $(`.choice[data-k="${right}"]`).classList.add('right');
+    if (!ok) $(`.choice[data-k="${k}"]`).classList.add('wrong');
+    feedback(ok, ok ? '' : `Đáp án đúng: <b>${'ABCD'[right]}. ${esc(q.o[q.a])}</b><br>`);
+  }
+  // Ghi kết quả một câu: chấm FSRS, lưu, cập nhật hàng đợi của buổi học.
+  function settle(ok) {
+    const c = ses.cur, q = Q[c.id];
+    c.answered = true;
     const ms = Math.min(performance.now() - c.t0 - c.hidden, expected(q) * 4);
     const firstTime = !(c.id in ses.first);
     const before = card(c.id);
@@ -500,9 +522,6 @@
     clearTimeout(syncTimer); syncTimer = setTimeout(sync, 4000);
 
     $('#quiz').classList.add('locked');
-    const right = c.order.indexOf(q.a);
-    $(`.choice[data-k="${right}"]`).classList.add('right');
-    if (!ok) $(`.choice[data-k="${k}"]`).classList.add('wrong');
     if (ok) ses.cleared.add(c.id);
     else {
       // Sai thì hỏi lại sau 2–3 câu khác (hoặc ngay cuối nếu sắp hết).
@@ -512,17 +531,65 @@
     const pct = Math.round(ses.cleared.size / ses.total * 100);
     $('.progress i').style.width = pct + '%';
     if (navigator.vibrate) navigator.vibrate(ok ? 12 : [20, 40, 20]);
+  }
+  function feedback(ok, fix) {
+    const q = Q[ses.cur.id];
 
     const praise = ['Đúng rồi!', 'Chuẩn luôn!', 'Giỏi quá!', 'Chính xác!'];
     const fb = document.createElement('div');
     fb.className = 'feedback ' + (ok ? 'ok' : 'no');
     fb.innerHTML = `<div class="inner">
       <h3>${icon(ok ? 'check' : 'x', 24, 2.6)}${ok ? praise[Math.floor(Math.random() * praise.length)] : 'Chưa đúng rồi'}</h3>
-      <p>${ok ? '' : `Đáp án đúng: <b>${'ABCD'[right]}. ${esc(q.o[q.a])}</b><br>`}${esc(q.why)}</p>
+      <p>${fix}${esc(q.why)}</p>
       ${ok ? '' : '<div class="again">Câu này sẽ quay lại sau vài câu nữa.</div>'}
       <button class="btn block" data-act="next">${ses.idx + 1 >= ses.queue.length ? 'Xem kết quả' : 'Tiếp tục'}</button></div>`;
     document.body.appendChild(fb);
     setTimeout(() => { const b = $('[data-act="next"]', fb); b && b.focus({ preventScroll: true }); }, 50);
+  }
+
+  // ---------- câu ghép đôi ----------
+  // Mỗi dòng bên trái có một ô trống; các thẻ đáp án xáo trộn nằm bên dưới. Chạm thẻ để điền vào ô đang chọn,
+  // chạm ô đã điền để gỡ ra. Điền đủ thì bấm Kiểm tra. Đúng hết mới tính là đúng.
+  function renderMatch() {
+    const c = ses.cur, q = Q[c.id], el = $('#match');
+    if (!el) return;
+    const used = new Set(c.slots.filter((j) => j >= 0));
+    const done = c.answered;
+    el.innerHTML = `<div class="m-rows">${q.pairs.map(([l], i) => {
+      const j = c.slots[i];
+      const st = done ? (j === i ? 'right' : 'wrong') : (c.fixed.includes(i) ? 'fixed' : (i === c.sel && j < 0 ? 'sel' : ''));
+      return `<button class="m-row ${st}" data-act="m-slot" data-i="${i}" ${done || c.fixed.includes(i) ? 'disabled' : ''}>
+        <span class="m-l">${esc(l)}</span>
+        <span class="m-r ${j >= 0 ? 'full' : ''}">${j >= 0 ? esc(q.pairs[j][1]) : (i === c.sel ? 'Chọn thẻ bên dưới' : '…')}</span></button>`;
+    }).join('')}</div>
+    ${done ? '' : `<div class="m-dock">${used.size < q.pairs.length ? `<div class="m-pool">${c.pool.filter((j) => !used.has(j)).map((j) => `<button class="m-chip" data-act="m-chip" data-j="${j}">${esc(q.pairs[j][1])}</button>`).join('')}</div>`
+      : `<button class="btn block m-check" data-act="m-check">Kiểm tra</button>`}</div>`}`;
+  }
+  function matchSlot(i) {
+    const c = ses && ses.cur;
+    if (!c || c.answered || c.fixed.includes(i)) return;
+    if (c.slots[i] >= 0) c.slots[i] = -1;
+    c.sel = i;
+    renderMatch();
+  }
+  function matchChip(j) {
+    const c = ses && ses.cur;
+    if (!c || c.answered) return;
+    let i = c.slots[c.sel] < 0 ? c.sel : c.slots.indexOf(-1);
+    if (i < 0) return;
+    c.slots[i] = j;
+    const n = c.slots.length;
+    for (let s = 1; s <= n; s++) { const r = (i + s) % n; if (c.slots[r] < 0) { c.sel = r; break; } }
+    renderMatch();
+  }
+  function matchCheck() {
+    const c = ses && ses.cur;
+    if (!c || c.answered || c.slots.some((j) => j < 0)) return;
+    const q = Q[c.id];
+    const bad = c.slots.map((j, i) => (j === i ? -1 : i)).filter((i) => i >= 0);
+    settle(!bad.length);
+    renderMatch();
+    feedback(!bad.length, bad.length ? `<span class="fix">Ghép đúng là:<br>${bad.map((i) => `<b>${esc(q.pairs[i][0])}</b> → ${esc(q.pairs[i][1])}`).join('<br>')}</span>` : '');
   }
 
   function next() {
@@ -616,7 +683,7 @@
   }
   function renderLib() {
     const words = fold(libQuery.trim()).split(/\s+/).filter(Boolean);
-    const list = D.questions.filter((q) => (libTopic === 'all' || q.t === libTopic) && words.every((w) => fold(q.q + ' ' + q.o.join(' ')).includes(w)));
+    const list = D.questions.filter((q) => (libTopic === 'all' || q.t === libTopic) && words.every((w) => fold(qWords(q)).includes(w)));
     const el = $('#lib');
     if (!list.length) { el.innerHTML = `<div class="empty">Không tìm thấy câu nào.</div>`; return; }
     el.innerHTML = list.map((q) => `<div class="lib-item" data-id="${q.id}">
@@ -631,7 +698,8 @@
     if (item.classList.toggle('open')) {
       const d = document.createElement('div');
       d.className = 'lib-detail';
-      d.innerHTML = q.o.map((o, i) => `<div class="opt ${i === q.a ? 'ans' : ''}"><b>${'ABCD'[i]}</b><span>${esc(o)}</span></div>`).join('')
+      d.innerHTML = (q.pairs ? q.pairs.map(([l, r]) => `<div class="opt ans"><b>•</b><span>${esc(l)} → ${esc(r)}</span></div>`)
+        : q.o.map((o, i) => `<div class="opt ${i === q.a ? 'ans' : ''}"><b>${'ABCD'[i]}</b><span>${esc(o)}</span></div>`)).join('')
         + `<div class="why"><b>Vì sao:</b> ${esc(q.why)}</div>`
         + `<a class="btn soft" href="#/mon/${SID}/hoc/${q.id}" style="height:44px">Luyện câu này</a>`;
       item.appendChild(d);
@@ -869,6 +937,9 @@
     }
     const act = a.dataset.act;
     if (act === 'hint') showHint();
+    else if (act === 'm-slot') matchSlot(Number(a.dataset.i));
+    else if (act === 'm-chip') matchChip(Number(a.dataset.j));
+    else if (act === 'm-check') matchCheck();
     else if (act === 'next') next();
     else if (act === 'resume') { if (ses) nextQuestion(); }
     else if (act === 'stop') { if (ses) viewDone(); }
@@ -907,6 +978,7 @@
     if (!ses || e.target.matches('input, select, textarea')) return;
     const k = '1234'.indexOf(e.key) >= 0 ? '1234'.indexOf(e.key) : 'abcd'.indexOf(e.key.toLowerCase());
     if ($('.feedback')) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); next(); } return; }
+    if (e.key === 'Enter' && $('#match')) { e.preventDefault(); return matchCheck(); }
     if (k >= 0 && e.key.length === 1) answer(k);
     else if (e.key.toLowerCase() === 'h' || e.key === '?') showHint();
   });
