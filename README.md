@@ -1,9 +1,13 @@
-# Shime · Ôn tập KHTN 6 cho Vy
+# Shime · App ôn tập trắc nghiệm cho học sinh
 
-Web app (PWA) ôn 50 câu trắc nghiệm đề cương học kì I môn Khoa học tự nhiên 6. Cài được lên màn hình chính iPhone/Android, nhắc ôn bằng thông báo, lưu tiến độ lên mạng.
+**Dùng thử:** https://shime-quizv2.luongquang060804.workers.dev
+
+Web app (PWA) giúp học sinh ôn đề cương nhiều môn (KHTN 6, Lịch sử 6, Địa lí 6, Tiếng Anh). Thuật toán lặp lại ngắt quãng **FSRS-5** tự hẹn ngày ôn từng câu theo cách học sinh làm bài. Cài được lên màn hình chính iPhone/Android, tự gửi thông báo nhắc ôn đúng lúc, đồng bộ tiến độ giữa các máy.
+
+**Công nghệ:** JavaScript thuần, PWA (Service Worker), Cloudflare Workers + KV, Web Push, cron.
 
 ## Cách học
-- 50 câu chia 9 phần. Mỗi phần có **mẹo nhớ nhanh** và **tưởng tượng nhanh** trước khi bấm Bắt đầu.
+- Ví dụ môn KHTN 6: 50 câu chia 9 phần. Mỗi phần có **mẹo nhớ nhanh** và **tưởng tượng nhanh** trước khi bấm Bắt đầu.
 - Làm bài: có nút **Gợi ý** (hiện mẹo và gạch bớt một đáp án sai). Sai thì xem giải thích, câu đó quay lại sau vài câu, làm tới khi đúng.
 - **FSRS-5** (`public/fsrs.js`) tự chấm từng câu: sai → Quên; đúng nhưng dùng gợi ý hoặc nghĩ lâu → Khó; bình thường → Được; nhanh và chắc → Dễ. Từ đó hẹn ngày ôn lại (tối đa 21 ngày; nếu đặt ngày thi thì kéo về tối hôm trước ngày thi).
 - Trang chủ chỉ hiện: hôm nay cần ôn gì, vườn kiến thức (50 chấm màu), mức của từng phần bằng chữ.
