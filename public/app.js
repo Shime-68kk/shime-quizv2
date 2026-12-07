@@ -58,6 +58,7 @@
     bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
     spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     share: '<path d="M12 15V3.5M8 7.5l4-4 4 4"/><path d="M6 11H5v9.5h14V11h-1"/>',
     plus: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/>',
@@ -150,6 +151,18 @@
   }
   const dueIds = () => ORDER.filter(isDue).sort((a, b) => card(a).due - card(b).due);
   const started = (tid) => byTopic(tid).some((id) => card(id) && card(id).reps);
+  // ---------- lộ trình ----------
+  // Môn có path: true (học sinh mất gốc học từ đầu): các phần mở lần lượt. Làm đúng hết các câu của phần trước
+  // (mỗi câu đúng ít nhất một lần) thì mở phần sau; phần đã mở thì không khoá lại. Thầy thấy hết để xem trước.
+  const passed = (id) => { const c = card(id); return !!(c && c.reps && (c.state === 'review' || c.lapses > 0)); };
+  const topicDone = (tid) => byTopic(tid).every(passed);
+  function unlocked(tid) {
+    if (!D.path || isTeacher()) return true;
+    const i = D.topics.findIndex((t) => t.id === tid);
+    return i <= 0 || started(tid) || topicDone(D.topics[i - 1].id);
+  }
+  const openIds = () => ORDER.filter((id) => unlocked(Q[id].t));
+  const lockedNote = (tid) => { const i = D.topics.findIndex((t) => t.id === tid); return i > 0 ? `Làm đúng hết phần “${D.topics[i - 1].name}” để mở` : ''; };
   function topicInfo(tid) {
     const ids = byTopic(tid);
     const lv = ids.map(lvl);
@@ -304,7 +317,7 @@
   // ---------- Trang một môn ----------
   function viewHome() {
     const due = dueIds();
-    const fresh = D.topics.find((t) => !started(t.id));
+    const fresh = D.topics.find((t) => unlocked(t.id) && !started(t.id));
     const days = examDays();
     let today;
     if (isNight()) today = nightCard(due.length, base() + (due.length ? '/hoc/on-tap' : '/hoc/on-truoc'));
@@ -333,10 +346,10 @@
         <span class="deco">${icon(fresh.icon, 130, 1.4)}</span>
         <div class="eyebrow">${firstTime ? 'Bắt đầu thôi' : 'Phần tiếp theo'}</div>
         <h2>${esc(fresh.name)}</h2>
-        <p>Đọc mẹo nhanh trong một phút rồi làm ${byTopic(fresh.id).length} câu.</p>
+        <p>${fresh.lesson ? 'Đọc bài học ngắn' : 'Đọc mẹo nhanh trong một phút'} rồi làm ${byTopic(fresh.id).length} câu.</p>
         <div class="btn-row">
           <a class="btn" href="${base()}/phan/${fresh.id}">Học phần này ${icon('arrow', 18, 2.4)}</a>
-          <a class="btn line" href="${base()}/hoc/tat-ca">Làm cả môn</a>
+          ${D.path ? '' : `<a class="btn line" href="${base()}/hoc/tat-ca">Làm cả môn</a>`}
         </div>
       </section>`;
     } else {
@@ -358,9 +371,16 @@
     chips.push(`<label class="chip exam-chip">${icon('bell', 15)}<span>${examText}</span><input type="date" id="exam" value="${esc(S.settings.exams[SID] || '')}" aria-label="Ngày thi môn ${esc(D.name)}"></label>`);
 
     const garden = ORDER.map((id) => `<i class="dot l${lvl(id)}" title="Câu ${Q[id].n}"></i>`).join('');
+    let stage = '';
     const topics = D.topics.map((t) => {
+      const head = t.stage && t.stage !== stage ? `<div class="stage-title">${esc(stage = t.stage)}</div>` : '';
+      if (!unlocked(t.id)) {
+        return `${head}<div class="topic locked" aria-disabled="true">
+        <span class="ico">${icon('lock', 22)}</span>
+        <span class="body"><span class="name">${esc(t.name)}</span><span class="lvl" style="display:block">${esc(lockedNote(t.id))}</span></span></div>`;
+      }
       const info = topicInfo(t.id);
-      return `<a class="topic ${info.due && !isNight() ? 'due' : ''}" href="${base()}/phan/${t.id}">
+      return `${head}<a class="topic ${info.due && !isNight() ? 'due' : ''}" href="${base()}/phan/${t.id}">
         <span class="ico">${icon(t.icon, 24)}</span>
         <span class="body"><span class="name">${esc(t.name)}</span>
           <span class="lvl" style="display:block">${info.word}</span>
@@ -467,12 +487,14 @@
   function viewIntro(tid) {
     const t = TOPIC[tid];
     if (!t) return go(base());
+    if (!unlocked(tid)) { toast(lockedNote(tid)); return go(base()); }
     const info = topicInfo(tid);
     mount(`<div class="app intro">
       <header class="top"><a class="icon-btn" href="${base()}" aria-label="Về môn học">${icon('back')}</a>${themeBtn()}</header>
       <div class="ico-big">${icon(t.icon, 36, 1.8)}</div>
       <h1>${esc(t.name)}</h1>
       <p class="sub">${info.ids.length} câu · ${info.word}</p>
+      ${t.lesson ? `<div class="lesson">${t.lesson}</div><h2 class="tips-title">Ghi nhớ</h2>` : ''}
       <ul class="tips">${t.tips.map((x, i) => `<li><span class="n">${i + 1}</span><span>${esc(x)}</span></li>`).join('')}</ul>
       <div class="imagine"><b>${icon('eye', 16)}Tưởng tượng nhanh</b><p>${esc(t.imagine)}</p></div>
       <div class="sticky-cta"><div class="inner">
@@ -495,13 +517,14 @@
       // Ôn trước: những câu sắp đến hạn nhất (FSRS vẫn tính đúng khi ôn sớm).
       ids = ORDER.filter((id) => card(id) && card(id).reps).sort((a, b) => card(a).due - card(b).due).slice(0, 10);
       title = 'Ôn trước';
-      if (!ids.length) ids = ORDER.slice(0, 10);
+      if (!ids.length) ids = openIds().slice(0, 10);
     } else if (mode === 'tat-ca') {
-      ids = ORDER.slice(); title = 'Cả môn ' + (D.short || D.name);
+      ids = openIds(); title = D.path ? 'Các phần đã mở' : 'Cả môn ' + (D.short || D.name);
     } else if (mode === 'cau-yeu') {
       ids = weakest(8); title = 'Luyện câu khó';
-      if (!ids.length) ids = shuffle(ORDER).slice(0, 8);
+      if (!ids.length) ids = shuffle(openIds()).slice(0, 8);
     } else if (TOPIC[mode]) {
+      if (!unlocked(mode)) { toast(lockedNote(mode)); return go(base()); }
       const all = byTopic(mode);
       const due = shuffle(all.filter(isDue));
       const neu = all.filter((id) => !card(id) || !card(id).reps);
@@ -509,9 +532,10 @@
       ids = [...due, ...neu, ...rest];
       title = TOPIC[mode].name;
     } else if (Q[mode]) {
+      if (!unlocked(Q[mode].t)) return go(base());
       ids = [mode]; title = 'Luyện một câu';
     } else return go(base());
-    ses = { mode, title, queue: ids.slice(), total: ids.length, cleared: new Set(), first: {}, idx: 0, cur: null, night: isNight() };
+    ses = { mode, title, queue: ids.slice(), total: ids.length, cleared: new Set(), first: {}, idx: 0, cur: null, night: isNight(), open: D.topics.filter((t) => unlocked(t.id)).map((t) => t.id) };
     nextQuestion();
   }
 
@@ -908,6 +932,7 @@
     const nd = nextDue();
     const stopped = s.idx < s.queue.length; // dừng giữa chừng ở màn nghỉ giải lao
     const all = ids.length && !weak.length && !stopped;
+    const opened = D.topics.filter((t) => unlocked(t.id) && !(s.open || []).includes(t.id));
     sync();
     ses = null;
     const colors = ['var(--acc)', 'var(--lv1)', 'var(--lv2)', 'var(--bad)', 'var(--ok)'];
@@ -924,6 +949,7 @@
         <div><b>${icon('sprout', 18)} Cần ôn thêm</b><span>${weak.length} câu</span></div>
       </div>
       ${nd ? `<div class="next-time">${icon('bell', 24)}<div><b>Lần ôn tới: ${whenText(notifyAt(nd))}</b><div class="muted" style="font-size:14px">${nextLine()}</div></div></div>` : ''}
+      ${opened.length ? `<a class="unlock-card" href="${base()}/phan/${opened[0].id}">${icon('spark', 26)}<div><b>Đã mở phần mới!</b><span>${esc(opened[0].name)}</span></div>${icon('arrow', 18)}</a>` : ''}
       ${weak.length ? `<div class="review-list">${weak.slice(0, 6).map((id) => `<div>${esc(Q[id].q.split('\n')[0])}</div>`).join('')}</div>` : ''}
       <div style="display:grid;gap:10px">
         <a class="btn block" href="${base()}">Học tiếp</a>
@@ -947,7 +973,7 @@
       <label class="search">${icon('search', 20)}<span class="sr">Tìm câu hỏi</span><input id="q" type="search" placeholder="Tìm: oxygen, tế bào, nhiệt kế…" value="${esc(libQuery)}" autocomplete="off"></label>
       <div class="filter" id="filter">
         <button class="chip ${libTopic === 'all' ? 'on' : ''}" data-t="all">Tất cả</button>
-        ${D.topics.map((t) => `<button class="chip ${libTopic === t.id ? 'on' : ''}" data-t="${t.id}">${esc(t.name)}</button>`).join('')}
+        ${D.topics.filter((t) => unlocked(t.id)).map((t) => `<button class="chip ${libTopic === t.id ? 'on' : ''}" data-t="${t.id}">${esc(t.name)}</button>`).join('')}
       </div>
       <div class="lib" id="lib"></div>
     </div>${tabbar('lib')}`);
@@ -970,7 +996,7 @@
   }
   function renderLib() {
     const words = fold(libQuery.trim()).split(/\s+/).filter(Boolean);
-    const list = D.questions.filter((q) => (libTopic === 'all' || q.t === libTopic) && words.every((w) => fold(qWords(q)).includes(w)));
+    const list = D.questions.filter((q) => unlocked(q.t) && (libTopic === 'all' || q.t === libTopic) && words.every((w) => fold(qWords(q)).includes(w)));
     const el = $('#lib');
     if (!list.length) { el.innerHTML = `<div class="empty">Không tìm thấy câu nào.</div>`; return; }
     el.innerHTML = list.map((q) => `<div class="lib-item" data-id="${q.id}">

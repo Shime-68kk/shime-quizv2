@@ -547,3 +547,25 @@ a.teacher-link .row { gap: 12px; }
 .d-slot.wrong { background: var(--bad-soft); border: 2px solid var(--bad); text-decoration: line-through; }
 .d-slot:disabled { opacity: 1; }
 .d-gap { font-size: 12px; font-weight: 700; color: var(--muted); }
+
+/* lộ trình: chặng, phần bị khoá, bài học ngắn */
+.stage-title { margin: 14px 2px 2px; font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--acc); }
+.stage-title:first-child { margin-top: 0; }
+.topic.locked { opacity: .55; cursor: default; }
+.topic.locked .ico { background: var(--bg-2); color: var(--muted); }
+.unlock-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 4px 0 14px; border-radius: var(--r-sm); background: var(--acc-soft); color: var(--ink); text-align: left; }
+.unlock-card > svg:first-child { color: var(--acc); flex: none; }
+.unlock-card div { flex: 1; display: grid; gap: 2px; }
+.unlock-card span { font-size: 14px; color: var(--ink-2); }
+.lesson { text-align: left; margin: 6px 0 18px; padding: 16px; border-radius: var(--r); background: var(--card); border: 1.5px solid var(--line); font-size: 16px; line-height: 1.6; }
+.lesson h3 { margin: 16px 0 6px; font-size: 16.5px; color: var(--acc); }
+.lesson h3:first-child { margin-top: 0; }
+.lesson p { margin: 0 0 8px; }
+.lesson ul { margin: 0 0 8px; padding-left: 20px; }
+.lesson li { margin: 3px 0; }
+.lesson table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14.5px; }
+.lesson th, .lesson td { border: 1px solid var(--line); padding: 6px 7px; text-align: center; }
+.lesson th { background: var(--acc-soft); }
+.lesson .vd { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); font-size: 15px; }
+.lesson .vd b:first-child { color: var(--acc); }
+.tips-title { text-align: left; font-size: 17px; margin: 0 0 8px; }
