@@ -114,7 +114,26 @@
   const now = () => Date.now();
   const key = (id) => SID + ':' + id;
   const card = (id) => S.cards[key(id)];
-  const mySubjects = () => S.settings.subjects.filter((x) => SUBJ[x]);
+  // Môn được học: thầy giao cho từng bạn (máy chủ gửi về khi đồng bộ). 'all' = mọi môn (thầy, tài khoản cũ).
+  const allowed = () => (Array.isArray(S.access && S.access.subjects) ? S.access.subjects.filter((x) => SUBJ[x]) : ALL_SUBJECTS);
+  const isTeacher = () => !!(S.access && S.access.teacher);
+  const mySubjects = () => S.settings.subjects.filter((x) => SUBJ[x] && allowed().includes(x));
+  // Thầy giao thêm môn mới thì tự thêm vào danh sách của em (môn em đã tự bỏ ra thì thôi).
+  function applyAccess(subjects, teacher) {
+    if (subjects === undefined) return;
+    const prev = JSON.stringify(S.access || null);
+    S.access = { subjects, teacher: !!teacher };
+    if (Array.isArray(subjects)) {
+      const known = Array.isArray(S.knownSubjects) ? S.knownSubjects : [];
+      const fresh = subjects.filter((x) => SUBJ[x] && !known.includes(x) && !S.settings.subjects.includes(x));
+      if (fresh.length) { S.settings.subjects = S.settings.subjects.concat(fresh); S.settingsAt = now(); S.updatedAt = now(); }
+      // Thầy bỏ môn nào thì gỡ khỏi danh sách học (để máy chủ cũng thôi nhắc môn đó).
+      const kept = S.settings.subjects.filter((x) => subjects.includes(x));
+      if (kept.length !== S.settings.subjects.length) { S.settings.subjects = kept; S.settingsAt = now(); S.updatedAt = now(); }
+      S.knownSubjects = subjects.slice();
+    }
+    if (prev !== JSON.stringify(S.access)) persist();
+  }
   const lvl = (id) => F.level(card(id));
   const AHEAD = 3600000; // câu đến hạn trong 1 tiếng tới cũng tính là cần ôn (ôn sớm một chút không sao)
   const isDue = (id) => { const c = card(id); return !!(c && c.reps && c.due <= now() + AHEAD); };
@@ -387,13 +406,14 @@
       ${install}
       <div class="section-title"><h2>Môn học của em</h2><span>${list.length} môn</span></div>
       <div class="subjects">${cards}
-        <a class="subject add" href="#/them-mon"><span class="ico">${icon('plus', 26)}</span><span class="body"><span class="name">Thêm môn học</span><span class="lvl">Chọn môn em muốn ôn thêm</span></span></a>
+        ${!allowed().length ? `<div class="subject add"><span class="ico">${icon('clock', 26)}</span><span class="body"><span class="name">Chờ thầy giao môn</span><span class="lvl">Thầy giao môn xong, mở lại Shime là thấy</span></span></div>`
+          : mySubjects().length < allowed().length ? `<a class="subject add" href="#/them-mon"><span class="ico">${icon('plus', 26)}</span><span class="body"><span class="name">Thêm môn học</span><span class="lvl">Chọn môn em muốn ôn thêm</span></span></a>` : ''}
       </div>
     </div>${tabbar('home')}`);
   }
   function viewAddSubject() {
     const mine = mySubjects();
-    const rows = ALL_SUBJECTS.map((sid) => {
+    const rows = allowed().map((sid) => {
       const d = SUBJ[sid], on = mine.includes(sid);
       return `<div class="row"><span class="subj-ico sm">${icon(d.icon || 'book', 22)}</span><div class="lab"><b>${esc(d.name)}</b><span>${esc(d.term || '')} · ${d.questions.length} câu</span></div>
         <button class="btn ${on ? 'line' : ''}" style="height:40px;padding:0 16px" data-act="${on ? 'drop-subject' : 'add-subject'}" data-sid="${sid}">${on ? 'Bỏ ra' : 'Thêm'}</button></div>`;
@@ -401,8 +421,8 @@
     mount(`<div class="app">
       <header class="top"><a class="icon-btn" href="#/" aria-label="Quay lại">${icon('back')}</a>${themeBtn()}</header>
       <div class="hello"><h1>Thêm môn học</h1></div>
-      <div class="group">${rows}</div>
-      <div class="note" style="background:var(--acc-soft)">${icon('book', 22)}<div><b>Chưa thấy môn em cần?</b>Gửi đề cương hoặc ảnh phiếu ôn tập của môn đó cho người lập Shime để thêm vào nhé. Bỏ một môn ra thì tiến độ vẫn được giữ.</div></div>
+      ${rows ? `<div class="group">${rows}</div>` : ''}
+      <div class="note" style="background:var(--acc-soft)">${icon('book', 22)}<div><b>${rows ? 'Chưa thấy môn em cần?' : 'Thầy chưa giao môn nào'}</b>${rows ? 'Nhờ thầy giao thêm môn cho em nhé.' : 'Khi thầy giao môn, môn đó sẽ tự hiện ở đây.'} Bỏ một môn ra thì tiến độ vẫn được giữ.</div></div>
     </div>${tabbar('home')}`);
   }
 
@@ -564,7 +584,7 @@
     if (S.log.length > 600) S.log = S.log.slice(-600);
     S.updatedAt = now();
     persist();
-    clearTimeout(syncTimer); syncTimer = setTimeout(sync, 4000);
+    clearTimeout(syncTimer); syncTimer = setTimeout(sync, SYNC_EVERY);
 
     $('#quiz').classList.add('locked');
     if (ok) ses.cleared.add(c.id);
@@ -648,6 +668,7 @@
   // Não chỉ tiếp thu được một lượng có hạn: cứ 15 câu mời nghỉ vài phút.
   function viewBreak(bedtime) {
     ses.breakAt = ses.count;
+    clearTimeout(syncTimer); sync();
     if (bedtime) return mount(`<div class="app done">
       <div class="badge">${icon('moon', 56, 2.2)}</div>
       <h1>Đã ${fmtHM(minsOf(new Date()))} rồi</h1>
@@ -670,6 +691,7 @@
 
   function viewDone() {
     const s = ses;
+    clearTimeout(syncTimer); sync();
     const ids = Object.keys(s.first);
     const sure = ids.filter((id) => s.first[id] >= 3);
     const weak = ids.filter((id) => s.first[id] <= 2);
@@ -792,8 +814,10 @@
           <button class="switch ${ps === 'on' ? 'on' : ''}" id="push" role="switch" aria-checked="${ps === 'on'}" aria-label="Nhắc ôn bài" ${ps === 'unsupported' || ps === 'install' ? 'disabled style="opacity:.4"' : ''}></button></div>
         <div class="row col"><div class="lab"><b>Tối bận học thêm</b><span>Những tối này Shime nhắc sớm hơn (17:30–18:30) để không làm phiền giờ học thêm.</span></div>
           <div class="days">${[1, 2, 3, 4, 5, 6].map((d) => `<button data-act="busy-day" data-d="${d}" class="${busyDays().includes(d) ? 'on' : ''}" aria-pressed="${busyDays().includes(d)}">${['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d]}</button>`).join('')}</div></div>
+        ${ps === 'on' ? `<div class="row"><div class="lab push-status" id="push-status">Đang kiểm tra với máy chủ…</div></div>` : ''}
         ${ps === 'on' ? `<div class="row"><div class="lab"><b>Thử thông báo</b></div><button class="btn soft" style="height:40px" data-act="test-push">Gửi thử</button></div>` : ''}
       </div>
+      ${isTeacher() ? `<a class="group teacher-link" href="#/thay"><div class="row"><span class="subj-ico sm">${icon('gear', 22)}</span><div class="lab"><b>Quản lý học sinh</b><span>Cấp tài khoản, giao môn, xem tiến độ, đặt lại mã</span></div>${icon('arrow', 18)}</div></a>` : ''}
       <div class="group">
         <div class="row"><div class="lab"><b>Đang học với tên ${esc(S.name)}</b><span>${S.syncedAt ? 'Đã lưu lên mạng lúc ' + new Date(S.syncedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' }) : 'Chưa lưu lên mạng (đang mất mạng?)'}</span></div><button class="btn soft" style="height:40px" data-act="logout">Đăng xuất</button></div>
         <div class="row"><div class="lab"><span>Sang máy khác, nhập đúng tên và mã bí mật là học tiếp được.</span></div></div>
@@ -807,6 +831,77 @@
       </div>
       <p class="muted" style="text-align:center;font-size:13px">Shime · ${mySubjects().map((x) => esc(SUBJ[x].short)).join(' · ')}</p>
     </div>${tabbar('set')}`);
+    if (ps === 'on') pushStatus();
+  }
+  // ---------- Quản lý học sinh (chỉ thầy) ----------
+  // Thầy cấp tên cho từng bạn và giao môn; bạn đó vào lần đầu bằng tên này rồi tự đặt mã bí mật.
+  let people = null;
+  const adminCall = async (body) => {
+    const r = await fetch(API + '/admin/' + S.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    return j;
+  };
+  async function viewTeacher(reload) {
+    if (!isTeacher()) return go('#/cai-dat');
+    if (!people || reload !== false) {
+      mount(`<div class="app"><header class="top"><a class="icon-btn" href="#/cai-dat" aria-label="Quay lại">${icon('back')}</a><div class="brand">Học sinh</div></header><p class="muted">Đang tải…</p></div>`);
+      try { people = await adminCall({ action: 'list' }); } catch (e) { toast('Chưa tải được: ' + e.message); return; }
+    }
+    const when = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' });
+    const cards = people.people.map((p) => {
+      const study = !p.active ? 'Chưa vào lần nào. Bạn ấy gõ đúng tên này rồi tự đặt mã bí mật.'
+        : p.studied ? `Học lần cuối ${when(p.savedAt)} · đã làm ${p.studied} câu, chắc ${p.sure} câu${p.due ? ` · <b class="warn">${p.due} câu đến hạn</b>` : ''}` : 'Đã kích hoạt, chưa học câu nào.';
+      const noti = !p.active ? '' : !p.remindOn ? 'Thông báo: <b class="warn">chưa bật</b>'
+        : !p.devices ? 'Thông báo: <b class="warn">đã bật nhưng máy chủ chưa có máy nào</b> (mở app trên điện thoại để đăng ký lại)'
+        : `Thông báo: ${p.devices} máy${p.lastPush ? ` · lần gửi ${when(p.lastPush.at)} ${p.lastPush.status >= 200 && p.lastPush.status < 300 ? '<b class="okc">được</b>' : `<b class="warn">lỗi ${p.lastPush.status}</b>`}` : ''}`;
+      const subj = p.teacher ? '<div class="t-note">Thầy thấy mọi môn.</div>' : `<div class="t-chips">${ALL_SUBJECTS.map((sid) => {
+        const on = p.subjects ? p.subjects.includes(sid) : true;
+        return `<button class="chip ${on ? 'on' : ''}" data-act="t-chip" data-key="${esc(p.key)}" data-sid="${sid}" aria-pressed="${on}">${esc(SUBJ[sid].short)}</button>`;
+      }).join('')}</div>${p.listed ? '' : '<div class="t-note">Tài khoản cũ, đang thấy mọi môn. Bấm một môn để bắt đầu giao môn riêng.</div>'}`;
+      const acts = p.teacher ? '' : `<div class="btn-row">${p.active ? `<button class="btn soft sm" data-act="t-pin" data-key="${esc(p.key)}">Đặt lại mã</button>` : ''}
+        <button class="btn line sm danger" data-act="t-del" data-key="${esc(p.key)}" data-active="${p.active ? 1 : 0}">${p.active ? 'Xoá tài khoản' : 'Bỏ cấp'}</button></div>`;
+      return `<div class="group t-card"><div class="t-head"><b>${esc(p.name)}</b>${p.teacher ? '<span class="tag">Thầy</span>' : ''}</div>
+        <div class="t-line">${study}</div>${noti ? `<div class="t-line">${noti}</div>` : ''}${subj}${acts}</div>`;
+    }).join('');
+    mount(`<div class="app">
+      <header class="top"><a class="icon-btn" href="#/cai-dat" aria-label="Quay lại">${icon('back')}</a><div class="brand">Học sinh</div><button class="btn soft sm" data-act="t-reload">Tải lại</button></header>
+      ${people.keyOk ? '' : '<div class="note" style="background:var(--bad-soft)"><div><b>Khoá thông báo trên máy chủ bị sai</b>Mọi thông báo sẽ bị từ chối. Cần cài lại secret VAPID_JWK.</div></div>'}
+      <form class="group t-add" id="t-add" autocomplete="off">
+        <label><span>Cấp tài khoản cho học sinh mới</span><input class="field" name="name" placeholder="Tên đăng nhập, ví dụ: Long" maxlength="30" required></label>
+        <button class="btn" type="submit">Cấp</button>
+        <p class="muted">Giao môn ở thẻ của bạn đó bên dưới. Bạn ấy mở Shime, gõ đúng tên này (không cần dấu) và tự đặt mã 4 số.</p>
+      </form>
+      ${cards}
+    </div>${tabbar('set')}`);
+  }
+  async function teacherAct(a) {
+    const k = a.dataset.key, p = people && people.people.find((x) => x.key === k);
+    if (!p) return;
+    try {
+      if (a.dataset.act === 't-chip') {
+        const cur = p.subjects ? p.subjects.slice() : ALL_SUBJECTS.slice();
+        const sid = a.dataset.sid;
+        const list = cur.includes(sid) ? cur.filter((x) => x !== sid) : cur.concat(sid);
+        await adminCall({ action: 'save', key: k, name: p.name, subjects: list });
+        p.subjects = list; p.listed = true;
+        return viewTeacher(false);
+      }
+      if (a.dataset.act === 't-pin') {
+        const pin = prompt('Mã bí mật mới cho ' + p.name + ' (4 số). Tiến độ của bạn ấy được giữ nguyên.');
+        if (pin === null) return;
+        if (!/^[0-9]{4}$/.test(pin.trim())) return toast('Mã gồm đúng 4 chữ số');
+        await adminCall({ action: 'pin', key: k, pin: pin.trim() });
+        toast('Đã đặt mã mới cho ' + p.name);
+        return viewTeacher();
+      }
+      if (a.dataset.act === 't-del') {
+        const active = a.dataset.active === '1';
+        if (!confirm(active ? `Xoá hẳn tài khoản ${p.name} và toàn bộ tiến độ? Không lấy lại được.` : `Bỏ cấp tên ${p.name}?`)) return;
+        await adminCall({ action: active ? 'delete' : 'remove', key: k });
+        return viewTeacher();
+      }
+    } catch (e) { toast('Chưa làm được: ' + e.message); }
   }
   function touchSettings() { S.settingsAt = now(); S.updatedAt = now(); persist(); applyTheme(); syncSoon(); }
 
@@ -816,15 +911,56 @@
     const p = await Notification.requestPermission(); // phải gọi ngay trong lúc chạm (iPhone)
     if (p !== 'granted') { toast('Chưa được phép gửi thông báo'); return false; }
     try {
-      const cfg = await (await fetch(API + '/config')).json();
-      const reg = await navigator.serviceWorker.ready;
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(cfg.vapid) });
-      const res = await fetch(API + '/push/' + S.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: sub.toJSON(), tz: -new Date().getTimezoneOffset() }) });
-      if (!res.ok) throw new Error(res.status);
+      await registerPush(true);
       S.settings.remindOn = true; touchSettings(); await sync();
       return true;
     } catch (e) { toast('Chưa bật được thông báo, thử lại sau nhé'); return false; }
+  }
+  // Đăng ký nhận thông báo cho máy này và báo địa chỉ cho máy chủ. iPhone có lúc tự huỷ đăng ký
+  // (Apple trả lời "hết hạn", máy chủ xoá địa chỉ): khi đó đăng ký lại từ đầu.
+  const PUSH_AT = 'shime-push-at';
+  async function registerPush(force) {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const fresh = !sub;
+    if (!sub) {
+      const cfg = await (await fetch(API + '/config')).json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(cfg.vapid) });
+    }
+    const mark = S.id + '|' + sub.endpoint;
+    let last = {};
+    try { last = JSON.parse(localStorage.getItem(PUSH_AT) || '{}'); } catch (e) { /* bỏ qua */ }
+    // Mỗi máy báo lại tối đa một lần mỗi 12 tiếng (tránh ghi máy chủ quá nhiều), trừ khi mới đăng ký / đổi tài khoản.
+    if (!force && !fresh && last.mark === mark && now() - (last.at || 0) < 12 * 3600000) return sub;
+    const res = await fetch(API + '/push/' + S.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: sub.toJSON(), tz: -new Date().getTimezoneOffset() }) });
+    if (!res.ok) throw new Error(res.status);
+    localStorage.setItem(PUSH_AT, JSON.stringify({ mark, at: now() }));
+    return sub;
+  }
+  // Mã nhận diện máy, giống hash() trong worker/index.js.
+  const endpointKey = (e) => { let h = 0x811c9dc5; for (const ch of e) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16); };
+  // Tình trạng thông báo của máy này, đọc từ máy chủ: đã có địa chỉ chưa, lần gửi gần nhất ra sao.
+  async function pushStatus() {
+    const el = $('#push-status');
+    if (!el) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
+      const info = await (await fetch(API + '/push/' + S.id, { cache: 'no-store' })).json();
+      const mine = sub && info.devices.find((d) => d.k === endpointKey(sub.endpoint));
+      const when = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' });
+      let html;
+      if (!info.keyOk) html = `<b class="bad">Máy chủ cài sai khoá thông báo.</b> Báo người lập Shime sửa nhé.`;
+      else if (!sub || !mine) html = `<b class="bad">Máy chủ chưa có địa chỉ của máy này.</b> Đang đăng ký lại…`;
+      else if (!mine.last) html = `<b class="ok">Máy này đang nhận thông báo.</b> Chưa có lần nhắc nào, bấm “Gửi thử” để kiểm tra.`;
+      else if (mine.last.status >= 200 && mine.last.status < 300) html = `<b class="ok">Máy này đang nhận thông báo.</b> Lần gửi gần nhất: ${when(mine.last.at)}.`;
+      else html = `<b class="bad">Lần gửi ${when(mine.last.at)} bị lỗi (${mine.last.status}).</b> ${esc(mine.last.why || '')}`;
+      el.innerHTML = html + (info.devices.length > 1 ? ` <span>Tài khoản này nhận trên ${info.devices.length} máy.</span>` : '');
+      if (info.keyOk && (!sub || !mine) && S.settings.remindOn && Notification.permission === 'granted') {
+        await registerPush(true);
+        el.innerHTML = '<b class="ok">Đã đăng ký lại máy này.</b> Bấm “Gửi thử” để kiểm tra.';
+      }
+    } catch (e) { el.textContent = 'Chưa kiểm tra được (đang mất mạng?).'; }
   }
   async function disablePush() {
     S.settings.remindOn = false; touchSettings();
@@ -858,6 +994,12 @@
   }
   const payload = () => ({ v: 1, name: S.name, resetAt: S.resetAt || 0, cards: S.cards, log: S.log.slice(-300), seen: S.seen, settings: S.settings, settingsAt: S.settingsAt, updatedAt: S.updatedAt, tz: -new Date().getTimezoneOffset() });
   let syncing = null, syncTimer = 0;
+  // Lưu lên mạng gom lại: đang làm bài thì khoảng một phút một lần; làm xong buổi, nghỉ giải lao, chuyển app
+  // thì lưu ngay. Không có gì mới so với bản trên mạng thì không ghi (Cloudflare miễn phí giới hạn số lần ghi mỗi ngày).
+  const SYNC_EVERY = 60000;
+  const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+    : '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}') : JSON.stringify(v === undefined ? null : v));
+  const sig = (x) => stable([x.name, x.resetAt || 0, x.cards || {}, (x.log || []).slice(-300).map((l) => l.q + l.at), x.seen || {}, x.settings || {}, x.settingsAt || 0]);
   function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
   async function sync() {
     if (!S.login) return;
@@ -865,10 +1007,19 @@
     syncing = (async () => {
       try {
         const r = await fetch(API + '/state/' + S.id, { cache: 'no-store' });
-        if (r.ok) { const remote = await r.json(); S = Object.assign(S, merge(S, remote)); }
+        let remote = null;
+        if (r.ok) {
+          remote = await r.json();
+          try { applyAccess(JSON.parse(r.headers.get('X-Shime-Subjects') || 'undefined'), r.headers.get('X-Shime-Teacher') === '1'); } catch (e) { /* máy chủ cũ */ }
+          S = Object.assign(S, merge(S, remote));
+        } else if (r.status === 410) { syncing = null; return gone(); }
         else if (r.status !== 404) throw new Error(r.status);
-        const w = await fetch(API + '/state/' + S.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
-        if (w.ok) S.syncedAt = now();
+        const body = payload();
+        if (!remote || sig(body) !== sig(normalize(remote))) {
+          const w = await fetch(API + '/state/' + S.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          if (w.ok) S.syncedAt = now();
+          else if (w.status === 410) { syncing = null; return gone(); }
+        } else S.syncedAt = now();
         persist(); applyTheme();
       } catch (e) { /* không có mạng: giữ trên máy, lần sau gửi */ }
       syncing = null;
@@ -924,6 +1075,13 @@
       pinBox.value = '';
       return loginMsg('<b>Nhập sai nhiều lần quá.</b> Em đợi khoảng 15 phút rồi thử lại nhé.');
     }
+    if (r.status === 403) {
+      return loginMsg(`<b>Tên “${esc(name)}” chưa được thầy cấp.</b> <span>Em hỏi thầy tên đăng nhập của mình nhé, gõ đúng tên thầy cấp (không cần dấu).</span>`);
+    }
+    if (r.status === 404 && res.invited) {
+      return loginMsg(`<b>Chào ${esc(name)}! Lần đầu vào Shime.</b> Mã bí mật em vừa gõ sẽ là mã của em từ giờ. Em nhớ kĩ nhé, đừng cho bạn khác biết.
+        <div class="btn-row"><button type="button" class="btn" data-act="login-create">Dùng mã này</button><button type="button" class="btn line" data-act="login-retry">Đổi mã khác</button></div>`, 'ask');
+    }
     if (r.status === 404) {
       return loginMsg(`<b>Chưa có ai tên “${esc(name)}”.</b> Em muốn tạo tài khoản mới với mã này không?
         <span>Nếu em đã học ở máy khác rồi thì kiểm tra lại tên nhé.</span>
@@ -932,13 +1090,24 @@
     if (!r.ok || !res.id) return loginMsg('Có lỗi xảy ra, em thử lại nhé.');
     const id = res.id, remote = res.state;
     // Tiến độ đã làm trên máy này trước khi đăng nhập được gộp vào luôn.
-    const mine = Object.assign({}, S, { id, name, login: true });
+    const mine = Object.assign({}, S, { id, name: res.display || name, login: true });
     S = remote ? Object.assign(mine, merge(mine, remote), { id, login: true, name: remote.name || name }) : mine;
     S.settingsAt = S.settingsAt || now();
+    S.knownSubjects = [];
+    applyAccess(res.subjects, res.teacher);
+    // Tài khoản mới được thầy giao môn: chỉ để các môn thầy giao.
+    if (!remote && Array.isArray(res.subjects)) S.settings.subjects = res.subjects.filter((x) => SUBJ[x]);
     persist(); applyTheme();
     await sync();
     toast(remote ? 'Chào mừng em quay lại!' : 'Đã tạo xong, học thôi!');
     go('#/');
+  }
+  // Thầy đã đặt mã mới hoặc xoá tài khoản: máy này đăng xuất, đăng nhập lại bằng mã mới.
+  function gone() {
+    const name = S.name;
+    S = Object.assign(blank(), { name, settings: Object.assign({}, S.settings, { remindOn: false, subjects: ALL_SUBJECTS.slice(0, 1) }) });
+    persist(); go('#/');
+    setTimeout(() => loginMsg('Mã bí mật của em vừa được thầy đổi (hoặc tài khoản đã bị xoá). Nhập mã mới thầy đưa để học tiếp nhé.', 'err'), 50);
   }
   async function logout() {
     if (!confirm('Đăng xuất khỏi máy này?\nTiến độ vẫn được giữ trên mạng, đăng nhập lại là có.')) return;
@@ -948,7 +1117,7 @@
       const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
       if (sub) { await fetch(API + '/push/' + S.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
     } catch (e) { /* bỏ qua */ }
-    const keep = { settings: Object.assign({}, S.settings, { remindOn: false }) };
+    const keep = { settings: Object.assign({}, S.settings, { remindOn: false, subjects: ALL_SUBJECTS.slice(0, 1) }) };
     S = Object.assign(blank(), keep);
     persist(); go('#/');
   }
@@ -957,7 +1126,14 @@
     S.settings.exams[SID] = e.target.value; touchSettings();
     viewHome();
   });
-  document.addEventListener('submit', (e) => {
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id === 't-add') {
+      e.preventDefault();
+      const name = String(new FormData(e.target).get('name') || '').trim();
+      if (!name) return;
+      try { await adminCall({ action: 'save', name, subjects: [] }); toast('Đã cấp tên ' + name + '. Giờ giao môn cho bạn ấy nhé.'); viewTeacher(); } catch (err) { toast('Chưa cấp được: ' + err.message); }
+      return;
+    }
     if (e.target.id !== 'login') return;
     e.preventDefault();
     const f = new FormData(e.target);
@@ -1007,6 +1183,8 @@
     } else if (act === 'hide-install') { S.hideInstall = true; persist(); a.closest('.note').remove(); }
     else if (act === 'open') toggleLib(a.closest('.lib-item'));
     else if (act === 'logout') logout();
+    else if (act === 't-chip' || act === 't-pin' || act === 't-del') teacherAct(a);
+    else if (act === 't-reload') viewTeacher();
     else if (act === 'busy-day') {
       const d = Number(a.dataset.d), list = busyDays().filter((x) => x !== d);
       if (!busyDays().includes(d)) list.push(d);
@@ -1025,8 +1203,11 @@
       viewAddSubject();
     }
     else if (act === 'test-push') {
+      // Đăng ký lại máy này trước khi gửi: iPhone có khi tự huỷ địa chỉ nhận mà không báo.
+      try { await registerPush(true); } catch (e) { /* vẫn gửi thử tới các máy khác */ }
       const r = await fetch(API + '/push/' + S.id + '/test', { method: 'POST' }).catch(() => null);
-      toast(r && r.ok ? 'Đã gửi, xem thông báo nhé' : 'Chưa gửi được');
+      toast(r && r.ok ? 'Đã gửi, xem thông báo nhé' : 'Chưa gửi được, xem dòng tình trạng bên trên');
+      pushStatus();
     } else if (act === 'reset') {
       if (!confirm('Xoá toàn bộ tiến độ của ' + S.name + ' trên mọi máy? Không lấy lại được đâu.')) return;
       const keep = { id: S.id, settings: S.settings, name: S.name, login: S.login };
@@ -1075,6 +1256,7 @@
     }
     if (parts[0] === 'thu-vien') return viewLib(params);
     if (parts[0] === 'cai-dat') return viewSettings();
+    if (parts[0] === 'thay') return viewTeacher();
     go('#/');
   }
   window.addEventListener('hashchange', route);
@@ -1082,14 +1264,17 @@
   sync().then(() => { if (S.login && !ses && (location.hash === '' || location.hash === '#/')) viewOverview(); });
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  // Đã bật nhắc từ trước: mỗi lần mở gửi lại địa chỉ nhận (phòng máy đổi địa chỉ).
-  if (S.login && S.settings.remindOn && 'Notification' in window && Notification.permission === 'granted') {
+  // Đã bật nhắc từ trước: mỗi lần mở kiểm tra đăng ký của máy này, mất thì đăng ký lại, rồi báo địa chỉ cho máy chủ.
+  if (S.login && S.settings.remindOn && 'PushManager' in window && 'Notification' in window && Notification.permission === 'granted') {
+    // Mỗi lần mở app: hỏi máy chủ còn giữ địa chỉ của máy này không; mất thì đăng ký lại ngay.
     setTimeout(async () => {
       try {
         const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.getSubscription();
-        if (sub) fetch(API + '/push/' + S.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: sub.toJSON(), tz: -new Date().getTimezoneOffset() }) });
-      } catch (e) { /* bỏ qua */ }
+        const info = sub ? await (await fetch(API + '/push/' + S.id, { cache: 'no-store' })).json() : null;
+        const has = !!(info && info.devices.some((d) => d.k === endpointKey(sub.endpoint)));
+        await registerPush(!has);
+      } catch (e) { /* mất mạng: lần sau */ }
     }, 2000);
   }
 })();

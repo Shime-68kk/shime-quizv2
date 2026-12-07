@@ -6,6 +6,11 @@
 //   POST /api/push/{mã}           → lưu địa chỉ nhận thông báo của một máy
 //   DELETE /api/push/{mã}         → gỡ địa chỉ nhận
 //   POST /api/push/{mã}/test      → gửi thử một thông báo
+//   GET  /api/push/{mã}           → các máy đang nhận và kết quả lần gửi gần nhất của từng máy
+//   POST /api/admin/{mã thầy}     → quản lý học sinh (chỉ tài khoản có cờ teacher trong danh sách)
+// Danh sách học sinh (khoá "roster"): { tên đã chuẩn hoá: { name, subjects: [mã môn], teacher? } }.
+// Chỉ tên có trong danh sách mới tạo được tài khoản mới (học sinh tự đặt mã bí mật lần đầu);
+// mỗi bạn chỉ thấy các môn thầy giao. Tài khoản tạo trước khi có danh sách vẫn dùng được, thấy mọi môn.
 // Nhắc ôn "thời điểm vàng" theo FSRS: mỗi 5 phút (cron) worker xem câu chưa chắc nào của ai đã đến hạn.
 // Lúc lưu tiến độ, worker ghi vào metadata của khoá u:{mã} hạn sớm nhất của các câu CHƯA CHẮC
 // (câu đã chắc không tự gửi thông báo), nên mỗi lần cron chỉ cần một lệnh list.
@@ -60,7 +65,18 @@ async function encrypt(sub, text) {
 }
 const hash = (s) => { let h = 0x811c9dc5; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16); };
 
-// Gửi tới mọi máy của một người; địa chỉ đã hết hạn thì xoá.
+// Khoá bí mật (secret VAPID_JWK) phải khớp khoá công khai VAPID_PUBLIC, nếu không Apple/Google từ chối mọi thông báo.
+let keyCheck = null;
+function keyOk(env) {
+  if (keyCheck !== null) return keyCheck;
+  try {
+    const j = JSON.parse(env.VAPID_JWK), pub = unb64u(env.VAPID_PUBLIC);
+    keyCheck = !!j.d && pub.length === 65 && b64u(pub.slice(1, 33)) === j.x && b64u(pub.slice(33, 65)) === j.y;
+  } catch (e) { keyCheck = false; }
+  return keyCheck;
+}
+
+// Gửi tới mọi máy của một người; địa chỉ đã hết hạn thì xoá. Ghi lại kết quả lần gửi của từng máy để xem lỗi.
 async function sendAll(env, id, msg) {
   const subs = JSON.parse((await env.DB.get('p:' + id)) || '{}');
   let sent = 0, changed = false;
@@ -78,8 +94,11 @@ async function sendAll(env, id, msg) {
         body: await encrypt(sub, JSON.stringify(msg)),
       });
       if (res.ok) sent++;
-      if (res.status === 404 || res.status === 410) { delete subs[k]; changed = true; }
-    } catch (e) { /* máy này lỗi thì thử máy khác */ }
+      if (res.status === 404 || res.status === 410) { delete subs[k]; changed = true; continue; }
+      sub.last = { at: Date.now(), status: res.status, why: res.ok ? '' : (await res.text()).slice(0, 160) };
+      changed = true;
+      if (!res.ok) console.log('push lỗi', id, res.status, sub.last.why);
+    } catch (e) { sub.last = { at: Date.now(), status: 0, why: String(e && e.message || e).slice(0, 160) }; changed = true; }
   }
   if (changed) {
     if (Object.keys(subs).length) await env.DB.put('p:' + id, JSON.stringify(subs));
@@ -148,6 +167,7 @@ async function remindAll(env) {
       if (now - (m.a || 0) < REST) continue; // vừa học xong: cho não nghỉ ít nhất 2 tiếng
       const id = key.slice(2);
       try {
+        if (!(await env.DB.get('p:' + id))) continue; // chưa có máy nào nhận thông báo
         const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
         if (!inWindow(local, m.b)) continue; // ngoài khung giờ vàng: đang ngủ, đang ở trường, đang nghỉ
         const day = local.toISOString().slice(0, 10);
@@ -179,6 +199,14 @@ async function makeId(key, pin) {
   return Array.from(h.slice(0, 12), (x) => a[x % 36]).join('');
 }
 const MAX_FAIL = 8, LOCK = 15 * 60;
+// ---------- danh sách học sinh thầy cấp ----------
+const getRoster = async (env) => JSON.parse((await env.DB.get('roster')) || 'null');
+// Môn được học: 'all' (thầy, hoặc tài khoản cũ không có trong danh sách) hoặc danh sách mã môn.
+const access = (r, key) => {
+  const e = r && r[key];
+  if (!e) return { subjects: 'all', teacher: false };
+  return { subjects: e.teacher ? 'all' : (Array.isArray(e.subjects) ? e.subjects : []), teacher: !!e.teacher, display: e.name || '' };
+};
 async function login(req, env) {
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
@@ -196,11 +224,12 @@ async function login(req, env) {
       return json({ error: 'wrong-pin', left: MAX_FAIL - fails - 1 }, 401);
     }
     if (fails) await env.DB.delete('f:' + key);
-    return json({ id, state: await read() });
+    return json({ id, state: await read(), ...access(await getRoster(env), key) });
   }
   // Tài khoản tạo trước khi có danh sách tên: ai đăng nhập đúng đầu tiên thì nhận tên đó.
   const old = await read();
-  if (old) { await env.DB.put('n:' + key, id); return json({ id, state: old }); }
+  const roster = await getRoster(env);
+  if (old) { await env.DB.put('n:' + key, id); return json({ id, state: old, ...access(roster, key) }); }
   // Tên chưa có trong danh sách nhưng có thể là tài khoản cũ đăng nhập bằng mã khác: dò lại
   // các tài khoản cũ theo tên đã lưu, để không ai "chiếm" mất tên của người khác.
   const taken = await findOldOwner(env, key);
@@ -209,9 +238,11 @@ async function login(req, env) {
     await env.DB.put('f:' + key, String(fails + 1), { expirationTtl: LOCK });
     return json({ error: 'wrong-pin', left: MAX_FAIL - fails - 1 }, 401);
   }
-  if (!b.create) return json({ error: 'not-found' }, 404);
+  // Đã có danh sách thì chỉ tên thầy cấp mới tạo được tài khoản.
+  if (roster && !roster[key]) return json({ error: 'not-allowed' }, 403);
+  if (!b.create) return json({ error: 'not-found', invited: !!roster }, 404);
   await env.DB.put('n:' + key, id);
-  return json({ id, state: null, created: true });
+  return json({ id, state: null, created: true, ...access(roster, key) });
 }
 
 async function findOldOwner(env, key) {
@@ -227,19 +258,96 @@ async function findOldOwner(env, key) {
   return null;
 }
 
+// ---------- trang quản lý của thầy ----------
+// Mã cũ sau khi thầy đổi mã hoặc xoá tài khoản: máy cũ còn giữ mã này sẽ bị báo 410 để đăng nhập lại,
+// không âm thầm tạo lại tài khoản mồ côi.
+const GONE_TTL = 180 * 86400;
+async function admin(req, env, id) {
+  let b;
+  try { b = await req.json(); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
+  const me = JSON.parse((await env.DB.get('u:' + id)) || 'null');
+  const myKey = me && me.name ? fold(me.name) : '';
+  const r = (await getRoster(env)) || {};
+  if (!myKey || !r[myKey] || !r[myKey].teacher || (await env.DB.get('n:' + myKey)) !== id) return json({ error: 'không có quyền' }, 403);
+  const save = () => env.DB.put('roster', JSON.stringify(r));
+  const key = b.key ? fold(String(b.key)) : b.name ? fold(b.name) : '';
+  const SID = /^[a-z0-9-]{1,24}$/;
+  const now = Date.now();
+  if (b.action === 'list') {
+    const names = new Set(Object.keys(r));
+    let cursor;
+    do { const page = await env.DB.list({ prefix: 'n:', cursor }); for (const k of page.keys) names.add(k.name.slice(2)); cursor = page.list_complete ? null : page.cursor; } while (cursor);
+    const people = [];
+    for (const k of names) {
+      const uid = await env.DB.get('n:' + k);
+      const st = uid ? JSON.parse((await env.DB.get('u:' + uid)) || 'null') : null;
+      const devs = uid ? Object.values(JSON.parse((await env.DB.get('p:' + uid)) || '{}')) : [];
+      const cards = Object.entries((st && st.cards) || {}).filter(([, c]) => c && c.reps);
+      const last = devs.map((d) => d.last).filter(Boolean).sort((x, y) => y.at - x.at)[0] || null;
+      people.push({
+        key: k, name: (r[k] && r[k].name) || (st && st.name) || k, listed: !!r[k], teacher: !!(r[k] && r[k].teacher),
+        subjects: r[k] ? (r[k].subjects || []) : null, active: !!uid, savedAt: st ? st.savedAt || 0 : 0,
+        studied: cards.length, sure: cards.filter(([, c]) => mastered(c)).length, due: st ? weakDue(st, now).length : 0,
+        remindOn: !!(st && st.settings && st.settings.remindOn), devices: devs.length, lastPush: last,
+      });
+    }
+    people.sort((x, y) => (y.teacher - x.teacher) || x.name.localeCompare(y.name, 'vi'));
+    return json({ people, keyOk: keyOk(env) });
+  }
+  if (!key || key.length > 40) return json({ error: 'thiếu tên' }, 400);
+  if (b.action === 'save') {
+    const subjects = Array.isArray(b.subjects) ? b.subjects.filter((x) => SID.test(x)).slice(0, 40) : [];
+    r[key] = Object.assign({}, r[key], { name: String(b.name || (r[key] && r[key].name) || key).trim().slice(0, 30), subjects, at: now });
+    await save();
+    return json({ ok: true });
+  }
+  if (key === myKey) return json({ error: 'không tự sửa tài khoản thầy ở đây' }, 400);
+  const uid = await env.DB.get('n:' + key);
+  if (b.action === 'remove') { delete r[key]; await save(); return json({ ok: true }); }
+  if (b.action === 'delete') {
+    if (uid) { await env.DB.put('g:' + uid, 'deleted', { expirationTtl: GONE_TTL }); for (const p of ['u:', 'p:', 'm:']) await env.DB.delete(p + uid); }
+    await env.DB.delete('n:' + key); await env.DB.delete('f:' + key);
+    delete r[key]; await save();
+    return json({ ok: true });
+  }
+  if (b.action === 'pin') { // học sinh quên mã: thầy đặt mã mới, tiến độ chuyển sang mã mới
+    const pin = String(b.pin || '');
+    if (!/^[0-9]{4}$/.test(pin)) return json({ error: 'mã gồm 4 số' }, 400);
+    const nid = await makeId(key, pin);
+    if (uid && uid !== nid) {
+      const { value, metadata } = await env.DB.getWithMetadata('u:' + uid);
+      if (value) await env.DB.put('u:' + nid, value, metadata ? { metadata } : undefined);
+      const subs = await env.DB.get('p:' + uid);
+      if (subs) await env.DB.put('p:' + nid, subs);
+      for (const p of ['u:', 'p:', 'm:']) await env.DB.delete(p + uid);
+      await env.DB.put('g:' + uid, 'moved', { expirationTtl: GONE_TTL });
+    }
+    await env.DB.delete('g:' + nid);
+    await env.DB.put('n:' + key, nid); await env.DB.delete('f:' + key);
+    return json({ ok: true });
+  }
+  return json({ error: 'không hiểu yêu cầu' }, 400);
+}
+
 const json = (data, status) => new Response(JSON.stringify(data), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 
 async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, what, id, extra] = parts;
-  if (what === 'config' && req.method === 'GET') return json({ vapid: env.VAPID_PUBLIC });
+  if (what === 'config' && req.method === 'GET') return json({ vapid: env.VAPID_PUBLIC, keyOk: keyOk(env) });
   if (what === 'login' && req.method === 'POST') return login(req, env);
   if (!id || !ID.test(id)) return json({ error: 'mã không hợp lệ' }, 400);
 
   if (what === 'state') {
     if (req.method === 'GET') {
       const v = await env.DB.get('u:' + id);
-      return v ? new Response(v, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }) : json({ error: 'không có' }, 404);
+      if (!v) return (await env.DB.get('g:' + id)) ? json({ error: 'gone' }, 410) : json({ error: 'không có' }, 404);
+      // Kèm quyền: các môn thầy giao (X-Shime-Subjects) và có phải thầy không.
+      let name = '';
+      try { name = JSON.parse(v).name || ''; } catch (e) { /* bỏ qua */ }
+      const a = access(await getRoster(env), fold(name));
+      return new Response(v, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+        'X-Shime-Subjects': JSON.stringify(a.subjects), 'X-Shime-Teacher': a.teacher ? '1' : '0' } });
     }
     if (req.method === 'PUT') {
       const text = await req.text();
@@ -247,6 +355,7 @@ async function api(req, env, url) {
       let data;
       try { data = JSON.parse(text); } catch (e) { return json({ error: 'sai định dạng' }, 400); }
       if (!data || typeof data !== 'object' || typeof data.cards !== 'object') return json({ error: 'sai định dạng' }, 400);
+      if (await env.DB.get('g:' + id)) return json({ error: 'gone' }, 410);
       data.savedAt = Date.now();
       const busy = data.settings && Array.isArray(data.settings.busy) ? data.settings.busy.filter((x) => Number.isInteger(x) && x >= 0 && x <= 6).slice(0, 7) : [];
       const metadata = { d: earliestDue(data), on: data.settings && data.settings.remindOn ? 1 : 0, a: data.savedAt, tz: Number.isFinite(data.tz) ? data.tz : 420, b: busy };
@@ -255,7 +364,13 @@ async function api(req, env, url) {
     }
   }
 
+  if (what === 'admin' && req.method === 'POST') return admin(req, env, id);
+
   if (what === 'push') {
+    if (!extra && req.method === 'GET') {
+      const subs = JSON.parse((await env.DB.get('p:' + id)) || '{}');
+      return json({ keyOk: keyOk(env), devices: Object.entries(subs).map(([k, d]) => ({ k, at: d.at, last: d.last || null })) });
+    }
     if (extra === 'test' && req.method === 'POST') {
       const state = JSON.parse((await env.DB.get('u:' + id)) || '{}');
       const sent = await sendAll(env, id, { title: 'Shime đây!', body: 'Thông báo đã bật. Câu nào sắp quên, Shime sẽ báo ' + (state.name || 'em') + ' đúng lúc cần ôn lại.', url: '/', tag: 'shime-thu' });
@@ -267,7 +382,8 @@ async function api(req, env, url) {
     if (req.method === 'POST') {
       const s = body && body.sub;
       if (!s || typeof s.endpoint !== 'string' || !/^https:\/\//.test(s.endpoint) || !s.keys || !s.keys.p256dh || !s.keys.auth) return json({ error: 'sai định dạng' }, 400);
-      subs[hash(s.endpoint)] = { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, at: Date.now() };
+      const h = hash(s.endpoint);
+      subs[h] = { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, at: Date.now(), last: subs[h] && subs[h].endpoint === s.endpoint ? subs[h].last : undefined };
       const keep = Object.entries(subs).sort((a, b) => b[1].at - a[1].at).slice(0, 6); // tối đa 6 máy
       await env.DB.put('p:' + id, JSON.stringify(Object.fromEntries(keep)));
       return json({ ok: true });
