@@ -568,4 +568,6 @@ a.teacher-link .row { gap: 12px; }
 .lesson th { background: var(--acc-soft); }
 .lesson .vd { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); font-size: 15px; }
 .lesson .vd b:first-child { color: var(--acc); }
+.lesson-src { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+.lesson-src svg { flex: none; color: var(--acc); }
 .tips-title { text-align: left; font-size: 17px; margin: 0 0 8px; }

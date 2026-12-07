@@ -1,7 +1,7 @@
 // Service worker của Shime: chạy được khi mạng yếu / mất mạng, và hiện thông báo nhắc ôn.
 // Đổi VERSION khi sửa file trong danh sách để máy tải bản mới.
-const VERSION = 'shime-v15';
-const CORE = ['/', '/index.html', '/app.css?v=15', '/mon/khtn6.js?v=15', '/mon/tienganh.js?v=15', '/mon/su6.js?v=15', '/mon/dia6.js?v=15', '/mon/mau.js?v=15', '/mon/tsa-hoa.js?v=15', '/mon/tsa-sinh.js?v=15', '/fsrs.js?v=15', '/app.js?v=15', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/favicon.svg'];
+const VERSION = 'shime-v16';
+const CORE = ['/', '/index.html', '/app.css?v=16', '/mon/khtn6.js?v=16', '/mon/tienganh.js?v=16', '/mon/su6.js?v=16', '/mon/dia6.js?v=16', '/mon/mau.js?v=16', '/mon/tsa-hoa.js?v=16', '/mon/tsa-sinh.js?v=16', '/fsrs.js?v=16', '/app.js?v=16', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/favicon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

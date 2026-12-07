@@ -494,6 +494,7 @@
       <div class="ico-big">${icon(t.icon, 36, 1.8)}</div>
       <h1>${esc(t.name)}</h1>
       <p class="sub">${info.ids.length} câu · ${info.word}</p>
+      ${t.book ? `<p class="lesson-src">${icon('book', 16)}<span>${esc(t.book)}</span></p>` : ''}
       ${t.lesson ? `<div class="lesson">${t.lesson}</div><h2 class="tips-title">Ghi nhớ</h2>` : ''}
       <ul class="tips">${t.tips.map((x, i) => `<li><span class="n">${i + 1}</span><span>${esc(x)}</span></li>`).join('')}</ul>
       <div class="imagine"><b>${icon('eye', 16)}Tưởng tượng nhanh</b><p>${esc(t.imagine)}</p></div>
