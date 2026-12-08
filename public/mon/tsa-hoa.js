@@ -44,7 +44,7 @@
       lesson: `<h3>Orbital</h3><p>Electron chuyển động rất nhanh quanh hạt nhân, không theo quỹ đạo cố định. <b>Orbital</b> là vùng không gian quanh hạt nhân mà xác suất gặp electron lớn nhất (khoảng 90%). Mỗi orbital chứa <b>tối đa 2 electron</b>.</p>
 <h3>Lớp và phân lớp</h3><p>Các lớp n = 1, 2, 3, 4 (kí hiệu K, L, M, N). Lớp thứ n có n phân lớp và chứa tối đa $2n^2$ electron.</p>
 <table><tr><th>Phân lớp</th><th>Số orbital</th><th>Tối đa electron</th></tr><tr><td>s</td><td>1</td><td>2</td></tr><tr><td>p</td><td>3</td><td>6</td></tr><tr><td>d</td><td>5</td><td>10</td></tr><tr><td>f</td><td>7</td><td>14</td></tr></table>
-<h3>Viết cấu hình electron</h3><p>Điền theo mức năng lượng tăng dần: $1s \to 2s \to 2p \to 3s \to 3p \to 4s \to 3d \to 4p$… Chú ý 4s điền trước 3d, nhưng khi viết thì xếp theo lớp.</p>
+<h3>Viết cấu hình electron</h3><p>Điền theo mức năng lượng tăng dần: $1s \\to 2s \\to 2p \\to 3s \\to 3p \\to 4s \\to 3d \\to 4p$… Chú ý 4s điền trước 3d, nhưng khi viết thì xếp theo lớp.</p>
 <div class="vd"><b>Ví dụ.</b> Na (Z = 11): $1s^2 2s^2 2p^6 3s^1$.<br>Fe (Z = 26): $1s^2 2s^2 2p^6 3s^2 3p^6 3d^6 4s^2$.</div>
 <h3>Electron độc thân</h3><p>Trong một phân lớp, electron vào mỗi orbital một chiếc trước, rồi mới ghép đôi (quy tắc Hund).</p>
 <div class="vd">N (Z = 7): $2p^3$ có 3 orbital, mỗi orbital 1 electron, nên có 3 electron độc thân. O (Z = 8): $2p^4$ có 2 electron độc thân.</div>
@@ -71,7 +71,7 @@
       tips: [
         'Ô = Z; chu kì = số lớp electron; nhóm A = số electron lớp ngoài cùng.',
         'Sang phải trong chu kì: bán kính giảm, độ âm điện tăng, tính phi kim tăng. Xuống dưới trong nhóm: ngược lại.',
-        'Oxide cao nhất $\ce{R2O_n}$ với n = số nhóm. Chu kì 3: base mạnh (Na) → lưỡng tính (Al) → acid rất mạnh (Cl).',
+        'Oxide cao nhất $\\ce{R2O_n}$ với n = số nhóm. Chu kì 3: base mạnh (Na) → lưỡng tính (Al) → acid rất mạnh (Cl).',
       ],
       imagine: 'Bảng tuần hoàn như một khu chung cư: số tầng là chu kì (số lớp electron), số cột là nhóm (số electron lớp ngoài). Càng xuống tầng thấp, các "cư dân" kim loại càng hiếu động.',
     },
@@ -103,7 +103,7 @@
 <h3>Liên kết hydrogen</h3><p>Lực hút giữa nguyên tử H (đang gắn với F, O, N) và một nguyên tử F, O, N khác còn cặp electron tự do. Yếu hơn liên kết cộng hoá trị nhiều, nhưng làm nước, $\\ce{NH3}$ sôi cao bất thường và giúp $\\ce{NH3}$, ethanol tan tốt trong nước.</p>
 <h3>Tương tác van der Waals</h3><p>Lực hút yếu giữa mọi phân tử. Phân tử càng lớn (khối lượng càng lớn) thì tương tác càng mạnh, nhiệt độ sôi càng cao: $\\ce{F2} < \\ce{Cl2} < \\ce{Br2} < \\ce{I2}$.</p>`,
       tips: [
-        'Phi kim + phi kim: góp chung electron. $\Delta\chi < 0{,}4$ không phân cực; $0{,}4 \le \Delta\chi < 1{,}7$ phân cực; từ 1,7 là ion.',
+        'Phi kim + phi kim: góp chung electron. $\\Delta\\chi < 0{,}4$ không phân cực; $0{,}4 \\le \\Delta\\chi < 1{,}7$ phân cực; từ 1,7 là ion.',
         'Đơn = 1σ; đôi = 1σ + 1π; ba = 1σ + 2π.',
         'Liên kết hydrogen cần H gắn với F, O, N. Van der Waals mạnh dần khi phân tử nặng dần.',
       ],
@@ -151,9 +151,9 @@
 <h3>Tính theo năng lượng liên kết (chất khí)</h3><p>Phá liên kết thì tốn năng lượng, tạo liên kết thì giải phóng năng lượng.</p>
 <div class="vd">$\\Delta_r H$ = tổng $E_b$ chất đầu − tổng $E_b$ sản phẩm.<br>Ví dụ: $\\ce{H2 + Cl2 -> 2HCl}$ với $E_{\\ce{H-H}} = 436$, $E_{\\ce{Cl-Cl}} = 243$, $E_{\\ce{H-Cl}} = 432$ kJ/mol: $\\Delta_r H = 436 + 243 - 2 \\cdot 432 = -185$ kJ.</div>`,
       tips: [
-        '$\Delta_r H < 0$: toả nhiệt; $\Delta_r H > 0$: thu nhiệt.',
-        'Theo $\Delta_f H$: sản phẩm trừ chất đầu. Theo năng lượng liên kết: chất đầu trừ sản phẩm (ngược lại!).',
-        'Đơn chất bền có $\Delta_f H = 0$. Nhớ nhân với hệ số trong phương trình.',
+        '$\\Delta_r H < 0$: toả nhiệt; $\\Delta_r H > 0$: thu nhiệt.',
+        'Theo $\\Delta_f H$: sản phẩm trừ chất đầu. Theo năng lượng liên kết: chất đầu trừ sản phẩm (ngược lại!).',
+        'Đơn chất bền có $\\Delta_f H = 0$. Nhớ nhân với hệ số trong phương trình.',
       ],
       imagine: 'Phản ứng toả nhiệt như lăn quả bóng xuống dốc: tự trôi và nhả năng lượng ra. Phản ứng thu nhiệt như đẩy bóng lên dốc: phải liên tục cấp năng lượng.',
     },
@@ -184,9 +184,9 @@
 <table><tr><th>Ion</th><th>Thêm dung dịch $\\ce{AgNO3}$</th></tr><tr><td>$\\ce{F-}$</td><td>không có kết tủa</td></tr><tr><td>$\\ce{Cl-}$</td><td>AgCl kết tủa trắng</td></tr><tr><td>$\\ce{Br-}$</td><td>AgBr kết tủa vàng nhạt</td></tr><tr><td>$\\ce{I-}$</td><td>AgI kết tủa vàng</td></tr></table>
 <p>Iodine làm hồ tinh bột chuyển màu xanh tím.</p>`,
       tips: [
-        'Tính oxi hoá: $\ce{F2} > \ce{Cl2} > \ce{Br2} > \ce{I2}$. Halogen đứng trên đẩy halogen đứng dưới ra khỏi muối.',
+        'Tính oxi hoá: $\\ce{F2} > \\ce{Cl2} > \\ce{Br2} > \\ce{I2}$. Halogen đứng trên đẩy halogen đứng dưới ra khỏi muối.',
         'F chỉ có số oxi hoá −1. Tính acid: HF (yếu) < HCl < HBr < HI.',
-        'Nhận biết bằng $\ce{AgNO3}$: AgCl trắng, AgBr vàng nhạt, AgI vàng; $\ce{F-}$ không kết tủa.',
+        'Nhận biết bằng $\\ce{AgNO3}$: AgCl trắng, AgBr vàng nhạt, AgI vàng; $\\ce{F-}$ không kết tủa.',
       ],
       imagine: 'Nhóm halogen như anh em trong nhà: anh cả fluorine "giành" electron mạnh nhất, các em nhỏ dần yếu hơn. Anh lớn luôn đuổi được em nhỏ ra khỏi chỗ (muối) của nó.',
     },

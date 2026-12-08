@@ -144,8 +144,8 @@
 <p>Nuôi cấy <b>không liên tục</b> (không bổ sung chất dinh dưỡng) có 4 pha: <b>tiềm phát</b> (làm quen môi trường, số lượng gần như chưa tăng) → <b>luỹ thừa</b> (tăng nhanh nhất) → <b>cân bằng</b> (số sinh ra bằng số chết đi) → <b>suy vong</b> (số lượng giảm).</p>
 <h3>Ứng dụng</h3><ul><li>Lên men lactic: làm sữa chua, muối dưa (vi khuẩn lactic).</li><li>Lên men rượu: làm rượu, bánh mì (nấm men).</li><li>Sản xuất kháng sinh, enzyme, vaccine, phân bón vi sinh; xử lí rác thải.</li></ul>`,
       tips: [
-        'Bốn kiểu dinh dưỡng: hỏi "năng lượng từ đâu?" (ánh sáng hay hoá học) và "carbon từ đâu?" ($\ce{CO2}$ hay chất hữu cơ).',
-        '$N = N_0 \cdot 2^n$ với n = thời gian : thời gian thế hệ.',
+        'Bốn kiểu dinh dưỡng: hỏi "năng lượng từ đâu?" (ánh sáng hay hoá học) và "carbon từ đâu?" ($\\ce{CO2}$ hay chất hữu cơ).',
+        '$N = N_0 \\cdot 2^n$ với n = thời gian : thời gian thế hệ.',
         'Nuôi cấy không liên tục: tiềm phát → luỹ thừa → cân bằng → suy vong.',
       ],
       imagine: 'Một vi khuẩn phân đôi cứ 20 phút một lần giống như chơi gấp đôi tiền: sau 10 giờ (30 lần), từ 1 con đã thành hơn 1 tỉ con.',
