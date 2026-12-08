@@ -1,7 +1,7 @@
 {
-  "name": "Shime · Ôn tập KHTN 6",
+  "name": "Shime · Ôn tập",
   "short_name": "Shime",
-  "description": "Ôn tập Khoa học tự nhiên 6, nhắc ôn đúng lúc sắp quên.",
+  "description": "Ôn bài theo từng học sinh, nhắc ôn đúng lúc sắp quên.",
   "lang": "vi",
   "start_url": "/",
   "scope": "/",

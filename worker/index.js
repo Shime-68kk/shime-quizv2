@@ -8,6 +8,7 @@
 //   POST /api/push/{mã}/test      → gửi thử một thông báo
 //   GET  /api/push/{mã}           → các máy đang nhận và kết quả lần gửi gần nhất của từng máy
 //   POST /api/admin/{mã thầy}     → quản lý học sinh (chỉ tài khoản có cờ teacher trong danh sách)
+//   /api/bridge…, /api/img/…, /api/deck/… → "Bài trên lớp" và cầu nối MathBoard, xem worker/lop.js
 // Danh sách học sinh (khoá "roster"): { tên đã chuẩn hoá: { name, subjects: [mã môn], teacher? } }.
 // Chỉ tên có trong danh sách mới tạo được tài khoản mới (học sinh tự đặt mã bí mật lần đầu);
 // mỗi bạn chỉ thấy các môn thầy giao. Tài khoản tạo trước khi có danh sách vẫn dùng được, thấy mọi môn.
@@ -21,7 +22,7 @@
 // KV: u:{mã} = tiến độ (+metadata), p:{mã} = danh sách máy nhận, m:{mã} = lần nhắc gần nhất,
 //     n:{tên đã chuẩn hoá} = mã tài khoản của tên đó (mỗi tên một tài khoản), f:{tên} = số lần nhập sai mã.
 // Khoá bí mật VAPID là secret VAPID_JWK (xem README.md).
-import { TOPIC_OF } from './topics.js';
+import { json, fold, getRoster, lopApi, bridgeAdmin, knownCard, topicName, LOP, getIndex, deckId } from './lop.js';
 
 const ID = /^[a-z0-9]{6,16}$/;
 const MAX_STATE = 400 * 1024;
@@ -127,7 +128,7 @@ const GAP = 3 * 3600000, MAX_PER_DAY = 3, REST = 2 * 3600000, AHEAD = 3600000, B
 const mastered = (c) => !!(c && c.reps && c.s >= 7 && c.g >= 3);
 const inSubjects = (state, id) => {
   const subs = state.settings && Array.isArray(state.settings.subjects) ? state.settings.subjects : null;
-  return !!TOPIC_OF[id] && (!subs || subs.includes(id.split(':')[0]));
+  return knownCard(id) && (!subs || subs.includes(id.split(':')[0]));
 };
 // Các câu chưa chắc đã (hoặc sắp, trong 1 tiếng) đến hạn.
 const weakDue = (state, now) => Object.entries(state.cards || {})
@@ -146,7 +147,7 @@ function earliestDue(state) {
 
 // Soạn lời nhắc từ các câu chưa chắc đã đến hạn.
 function compose(state, due) {
-  const topics = [...new Set(due.map((x) => TOPIC_OF[x.id]))];
+  const topics = [...new Set(due.map((x) => topicName(x.id)))];
   const name = state.name || 'em';
   const mins = Math.max(2, Math.round(due.length * 0.4));
   return {
@@ -190,8 +191,7 @@ async function remindAll(env) {
 }
 
 // ---------- đăng nhập: mỗi tên một tài khoản ----------
-// Tên chuẩn hoá: bỏ dấu, chữ thường, gộp khoảng trắng (giống fold() trong public/app.js), nên "Vy", "vy", "Vỹ" là một.
-const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim().replace(/\s+/g, ' ');
+// Tên chuẩn hoá: bỏ dấu, chữ thường, gộp khoảng trắng (giống fold() trong public/app.js), nên "An", "an", "Ân" là một.
 // Mã tài khoản = băm (tên, mã bí mật), giống makeId() trong public/app.js.
 async function makeId(key, pin) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('shime|' + key + '|' + pin)));
@@ -200,7 +200,6 @@ async function makeId(key, pin) {
 }
 const MAX_FAIL = 8, LOCK = 15 * 60;
 // ---------- danh sách học sinh thầy cấp ----------
-const getRoster = async (env) => JSON.parse((await env.DB.get('roster')) || 'null');
 // Môn được học: 'all' (thầy, hoặc tài khoản cũ không có trong danh sách) hoặc danh sách mã môn.
 const access = (r, key) => {
   const e = r && r[key];
@@ -270,8 +269,11 @@ async function admin(req, env, id) {
   const r = (await getRoster(env)) || {};
   if (!myKey || !r[myKey] || !r[myKey].teacher || (await env.DB.get('n:' + myKey)) !== id) return json({ error: 'không có quyền' }, 403);
   const save = () => env.DB.put('roster', JSON.stringify(r));
+  const br = await bridgeAdmin(env, b, myKey); // khoá cầu nối MathBoard, báo cáo, xoá buổi "Bài trên lớp"
+  if (br) return br;
   const key = b.key ? fold(String(b.key)) : b.name ? fold(b.name) : '';
   const SID = /^[a-z0-9-]{1,24}$/;
+  const idx = await getIndex(env);
   const now = Date.now();
   if (b.action === 'list') {
     const names = new Set(Object.keys(r));
@@ -289,6 +291,7 @@ async function admin(req, env, id) {
         subjects: r[k] ? (r[k].subjects || []) : null, active: !!uid, savedAt: st ? st.savedAt || 0 : 0,
         studied: cards.length, sure: cards.filter(([, c]) => mastered(c)).length, due: st ? weakDue(st, now).length : 0,
         remindOn: !!(st && st.settings && st.settings.remindOn), devices: devs.length, lastPush: last,
+        lop: await (async () => { const sid = await deckId(k); return idx[sid] ? Object.assign({ sid }, idx[sid]) : null; })(),
       });
     }
     people.sort((x, y) => (y.teacher - x.teacher) || x.name.localeCompare(y.name, 'vi'));
@@ -296,7 +299,9 @@ async function admin(req, env, id) {
   }
   if (!key || key.length > 40) return json({ error: 'thiếu tên' }, 400);
   if (b.action === 'save') {
-    const subjects = Array.isArray(b.subjects) ? b.subjects.filter((x) => SID.test(x)).slice(0, 40) : [];
+    // Bộ "Bài trên lớp" do máy chủ tự giao khi có buổi mới, nút chọn môn không đụng tới.
+    const lop = ((r[key] && r[key].subjects) || []).filter((x) => x.startsWith(LOP));
+    const subjects = (Array.isArray(b.subjects) ? b.subjects.filter((x) => SID.test(x) && !x.startsWith(LOP)).slice(0, 40) : []).concat(lop);
     r[key] = Object.assign({}, r[key], { name: String(b.name || (r[key] && r[key].name) || key).trim().slice(0, 30), subjects, at: now });
     await save();
     return json({ ok: true });
@@ -307,6 +312,8 @@ async function admin(req, env, id) {
   if (b.action === 'delete') {
     if (uid) { await env.DB.put('g:' + uid, 'deleted', { expirationTtl: GONE_TTL }); for (const p of ['u:', 'p:', 'm:']) await env.DB.delete(p + uid); }
     await env.DB.delete('n:' + key); await env.DB.delete('f:' + key);
+    const sid = await deckId(key);
+    if (idx[sid]) { await env.DB.delete('d:' + sid); delete idx[sid]; await env.DB.put('decks', JSON.stringify(idx)); }
     delete r[key]; await save();
     return json({ ok: true });
   }
@@ -329,13 +336,14 @@ async function admin(req, env, id) {
   return json({ error: 'không hiểu yêu cầu' }, 400);
 }
 
-const json = (data, status) => new Response(JSON.stringify(data), { status: status || 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 
 async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, what, id, extra] = parts;
   if (what === 'config' && req.method === 'GET') return json({ vapid: env.VAPID_PUBLIC, keyOk: keyOk(env) });
   if (what === 'login' && req.method === 'POST') return login(req, env);
+  const lop = await lopApi(req, env, url, parts, sendAll);
+  if (lop) return lop;
   if (!id || !ID.test(id)) return json({ error: 'mã không hợp lệ' }, 400);
 
   if (what === 'state') {
@@ -345,9 +353,15 @@ async function api(req, env, url) {
       // Kèm quyền: các môn thầy giao (X-Shime-Subjects) và có phải thầy không.
       let name = '';
       try { name = JSON.parse(v).name || ''; } catch (e) { /* bỏ qua */ }
-      const a = access(await getRoster(env), fold(name));
+      const roster = await getRoster(env);
+      const a = access(roster, fold(name));
+      // Các bộ "Bài trên lớp" em được xem và lần sửa gần nhất, để máy chỉ tải lại bộ nào vừa đổi.
+      // Thầy (đúng tài khoản thầy trong danh sách) thấy hết để xem trước bài đã gửi.
+      const idx = await getIndex(env);
+      const isT = a.teacher && (await env.DB.get('n:' + fold(name))) === id;
+      const decks = Object.fromEntries(Object.entries(idx).filter(([sid]) => isT || (Array.isArray(a.subjects) && a.subjects.includes(sid))).map(([sid, e]) => [sid, e.at]));
       return new Response(v, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
-        'X-Shime-Subjects': JSON.stringify(a.subjects), 'X-Shime-Teacher': a.teacher ? '1' : '0' } });
+        'X-Shime-Subjects': JSON.stringify(a.subjects), 'X-Shime-Teacher': a.teacher ? '1' : '0', 'X-Shime-Decks': JSON.stringify(decks) } });
     }
     if (req.method === 'PUT') {
       const text = await req.text();

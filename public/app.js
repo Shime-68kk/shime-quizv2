@@ -1,11 +1,11 @@
-// Shime · ôn tập nhiều môn cho Vy.
+// Shime · ôn tập nhiều môn, mỗi học sinh một tài khoản.
 // Mỗi môn là một file public/mon/{mã}.js. Tiến độ từng câu lưu theo khoá "{mã môn}:{mã câu}".
 // Một trang, điều hướng bằng #: #/ (các môn), #/mon/{mã} (một môn), #/mon/{mã}/phan/{phần}, #/mon/{mã}/hoc/{chế độ}. Tiến độ lưu trên máy (localStorage) và đồng bộ lên /api/state/{mã}
 // để đổi máy không mất, và để máy chủ biết lúc nào cần gửi thông báo nhắc ôn.
 'use strict';
 (() => {
   const SUBJ = window.SHIME_SUBJECTS || {};
-  const ALL_SUBJECTS = Object.keys(SUBJ);
+  let ALL_SUBJECTS = Object.keys(SUBJ); // thêm các bộ "Bài trên lớp" khi tải về (installDecks)
   const F = window.FSRS;
   const KEY = 'shime:v1';
   const API = '/api';
@@ -73,7 +73,7 @@
   // ---------- dữ liệu trên máy ----------
   const newId = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; const r = crypto.getRandomValues(new Uint8Array(10)); for (const x of r) s += a[x % a.length]; return s; };
   function blank() {
-    return { v: 1, id: newId(), name: 'Vy', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1), busy: [] }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
+    return { v: 1, id: newId(), name: '', cards: {}, log: [], seen: {}, settings: { theme: 'auto', accent: 'la', remindOn: false, exams: {}, subjects: ALL_SUBJECTS.slice(0, 1), busy: [] }, settingsAt: 0, updatedAt: 0, syncedAt: 0 };
   }
   let S;
   try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { S = blank(); }
@@ -98,6 +98,42 @@
   normalize(S);
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* đầy bộ nhớ thì bỏ qua */ } };
   persist();
+
+  // ---------- "Bài trên lớp": bộ ôn riêng thầy gửi sau buổi học (từ MathBoard) ----------
+  // Lưu trên máy (mất mạng vẫn mở được), máy chủ báo bộ nào vừa đổi qua X-Shime-Decks để chỉ tải lại bộ đó.
+  // Định dạng giống hệt một file public/mon/*.js; mọi chữ đều hiện qua esc() nên không chèn được HTML.
+  const LOP_KEY = 'shime:lop';
+  let DECKS = {};
+  try { DECKS = JSON.parse(localStorage.getItem(LOP_KEY)) || {}; } catch (e) { DECKS = {}; }
+  function installDecks() {
+    for (const k of Object.keys(SUBJ)) if (SUBJ[k].lop) delete SUBJ[k];
+    const teacher = !!(S.access && S.access.teacher);
+    for (const [k, d] of Object.entries(DECKS)) {
+      // Thầy xem trước bộ của nhiều bạn: ghi kèm tên cho khỏi lẫn.
+      SUBJ[k] = teacher && d.ownerName ? Object.assign({}, d, { name: 'Bài trên lớp · ' + d.ownerName, short: 'Lớp · ' + d.ownerName }) : d;
+    }
+    for (const k of Object.keys(built)) if (k.startsWith('lop-')) delete built[k];
+    if (SID.startsWith('lop-')) SID = '';
+    ALL_SUBJECTS = Object.keys(SUBJ);
+  }
+  const saveDecks = () => { try { localStorage.setItem(LOP_KEY, JSON.stringify(DECKS)); } catch (e) { /* đầy bộ nhớ */ } };
+  function clearDecks() { DECKS = {}; saveDecks(); installDecks(); }
+  async function refreshDecks(want) {
+    let changed = false;
+    for (const sid of Object.keys(DECKS)) if (!(sid in want)) { delete DECKS[sid]; changed = true; }
+    for (const [sid, at] of Object.entries(want)) {
+      if (DECKS[sid] && DECKS[sid].updatedAt === at) continue;
+      const r = await fetch(API + '/deck/' + S.id + '/' + sid, { cache: 'no-store' });
+      if (!r.ok) continue;
+      const d = await r.json();
+      if (!d || !Array.isArray(d.topics) || !Array.isArray(d.questions)) continue;
+      DECKS[sid] = d; changed = true;
+      for (const q of d.questions) for (const u of [q.img, q.whyImg]) if (u) fetch(u).catch(() => {}); // tải sẵn ảnh, mất mạng vẫn xem được
+    }
+    if (changed) { saveDecks(); installDecks(); }
+    return changed;
+  }
+  installDecks();
 
   // ---------- giao diện: sáng / tối, màu ----------
   const mq = matchMedia('(prefers-color-scheme: dark)');
@@ -133,9 +169,10 @@
       // Thầy bỏ môn nào thì gỡ khỏi danh sách học (để máy chủ cũng thôi nhắc môn đó).
       const kept = S.settings.subjects.filter((x) => subjects.includes(x));
       if (kept.length !== S.settings.subjects.length) { S.settings.subjects = kept; S.settingsAt = now(); S.updatedAt = now(); }
-      S.knownSubjects = subjects.slice();
+      // Chỉ ghi nhận môn đã có trên máy: bộ "Bài trên lớp" chưa tải về thì lần sau tải xong vẫn được tự thêm.
+      S.knownSubjects = subjects.filter((x) => SUBJ[x]);
     }
-    if (prev !== JSON.stringify(S.access)) persist();
+    if (prev !== JSON.stringify(S.access)) { persist(); installDecks(); }
   }
   const lvl = (id) => F.level(card(id));
   const AHEAD = 3600000; // câu đến hạn trong 1 tiếng tới cũng tính là cần ôn (ôn sớm một chút không sao)
@@ -416,13 +453,30 @@
     return out;
   }
   function viewOverview() {
-    const list = mySubjects().map(subjectSummary);
+    // "Bài trên lớp" lên đầu: bài thầy vừa giảng nên làm khi còn nhớ.
+    const list = mySubjects().map(subjectSummary).sort((x, y) => !!y.d.lop - !!x.d.lop);
     const totalDue = list.reduce((a, x) => a + x.due, 0);
+    // Buổi mới nhất thầy gửi trong 10 ngày qua mà em chưa làm câu nào.
+    const newLop = (() => {
+      for (const x of list.filter((y) => y.d.lop)) {
+        const t = x.d.topics.find((tp) => Date.now() - (tp.at || 0) < 10 * 86400000 && !x.d.questions.some((q) => q.t === tp.id && S.cards[x.sid + ':' + q.id]));
+        if (t) return { sid: x.sid, t, n: x.d.questions.filter((q) => q.t === t.id).length };
+      }
+      return null;
+    })();
     const date = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' });
     const hour = new Date().getHours();
     const greet = hour < 11 ? 'Chào buổi sáng' : hour < 14 ? 'Chào buổi trưa' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
     let today = '';
-    if (list.length && isNight()) {
+    if (newLop && !isNight()) {
+      today = `<section class="today">
+        <span class="deco">${icon(newLop.t.icon || 'ruler', 130, 1.4)}</span>
+        <div class="eyebrow">Thầy vừa gửi bài</div>
+        <h2>${esc(newLop.t.name)}</h2>
+        <p>${newLop.n} câu của buổi ${esc((newLop.t.date || '').split('-').reverse().slice(0, 2).join('/'))}. Làm ngay khi còn nhớ bài là nhớ lâu nhất.${totalDue ? ` Sau đó ôn ${totalDue} câu đến hạn nhé.` : ''}</p>
+        <a class="btn" href="#/mon/${newLop.sid}/phan/${newLop.t.id}">Làm ngay ${icon('arrow', 18, 2.4)}</a>
+      </section>`;
+    } else if (list.length && isNight()) {
       const top = list.slice().sort((a, b) => b.due - a.due)[0];
       today = nightCard(totalDue, '#/mon/' + top.sid + (totalDue ? '/hoc/on-tap' : ''));
     } else if (totalDue) {
@@ -458,7 +512,7 @@
         <span class="go">${icon('arrow', 18)}</span></a>`).join('');
     mount(`<div class="app">
       <header class="top">${logo}${themeBtn()}</header>
-      <div class="hello"><small>${esc(date)}</small><h1>${greet}, ${esc(S.name || 'Vy')}!</h1></div>
+      <div class="hello"><small>${esc(date)}</small><h1>${greet}${S.name ? ', ' + esc(S.name) : ''}!</h1></div>
       ${today}
       ${install}
       <div class="section-title"><h2>Môn học của em</h2><span>${list.length} môn</span></div>
@@ -496,8 +550,8 @@
       <p class="sub">${info.ids.length} câu · ${info.word}</p>
       ${t.book ? `<p class="lesson-src">${icon('book', 16)}<span>${esc(t.book)}</span></p>` : ''}
       ${t.lesson ? `<div class="lesson">${t.lesson}</div><h2 class="tips-title">Ghi nhớ</h2>` : ''}
-      <ul class="tips">${t.tips.map((x, i) => `<li><span class="n">${i + 1}</span><span>${esc(x)}</span></li>`).join('')}</ul>
-      <div class="imagine"><b>${icon('eye', 16)}Tưởng tượng nhanh</b><p>${esc(t.imagine)}</p></div>
+      ${t.tips && t.tips.length ? `<ul class="tips">${t.tips.map((x, i) => `<li><span class="n">${i + 1}</span><span>${esc(x)}</span></li>`).join('')}</ul>` : ''}
+      ${t.imagine ? `<div class="imagine"><b>${icon('eye', 16)}Tưởng tượng nhanh</b><p>${esc(t.imagine)}</p></div>` : ''}
       <div class="sticky-cta"><div class="inner">
         <a class="btn soft" href="#/thu-vien?m=${SID}&p=${tid}" aria-label="Xem các câu của phần này">${icon('book')}</a>
         <a class="btn block" href="${base()}/hoc/${tid}">Bắt đầu ${icon('arrow', 18, 2.4)}</a>
@@ -839,7 +893,7 @@
     fb.className = 'feedback ' + (ok ? 'ok' : 'no');
     fb.innerHTML = `<div class="inner">
       <h3>${icon(ok ? 'check' : 'x', 24, 2.6)}${ok ? praise[Math.floor(Math.random() * praise.length)] : 'Chưa đúng rồi'}</h3>
-      <p>${fix}${esc(q.why)}</p>
+      <p>${fix}${q.why ? esc(q.why) : ''}</p>${q.whyImg ? `<img class="q-img why-img" src="${esc(q.whyImg)}" alt="Lời giải của thầy">` : ''}
       ${ok ? '' : '<div class="again">Câu này sẽ quay lại sau vài câu nữa.</div>'}
       <button class="btn block" data-act="next">${ses.idx + 1 >= ses.queue.length ? 'Xem kết quả' : 'Tiếp tục'}</button></div>`;
     document.body.appendChild(fb);
@@ -1023,7 +1077,7 @@
       const d = document.createElement('div');
       d.className = 'lib-detail';
       d.innerHTML = (q.ctx ? ctxBox(D.ctx && D.ctx[q.ctx], false) : '') + answerList(q)
-        + `<div class="why"><b>Vì sao:</b> ${esc(q.why)}</div>`
+        + (q.why ? `<div class="why"><b>Vì sao:</b> ${esc(q.why)}</div>` : '') + (q.whyImg ? `<img class="q-img" src="${esc(q.whyImg)}" alt="Lời giải của thầy">` : '')
         + `<a class="btn soft" href="#/mon/${SID}/hoc/${q.id}" style="height:44px">Luyện câu này</a>`;
       item.appendChild(d);
     } else {
@@ -1092,7 +1146,7 @@
     if (!isTeacher()) return go('#/cai-dat');
     if (!people || reload !== false) {
       mount(`<div class="app"><header class="top"><a class="icon-btn" href="#/cai-dat" aria-label="Quay lại">${icon('back')}</a><div class="brand">Học sinh</div></header><p class="muted">Đang tải…</p></div>`);
-      try { people = await adminCall({ action: 'list' }); } catch (e) { toast('Chưa tải được: ' + e.message); return; }
+      try { [people, bridgeKeys] = await Promise.all([adminCall({ action: 'list' }), adminCall({ action: 'bridge-list' }).then((j) => j.keys).catch(() => null)]); } catch (e) { toast('Chưa tải được: ' + e.message); return; }
     }
     const when = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' });
     const cards = people.people.map((p) => {
@@ -1101,14 +1155,15 @@
       const noti = !p.active ? '' : !p.remindOn ? 'Thông báo: <b class="warn">chưa bật</b>'
         : !p.devices ? 'Thông báo: <b class="warn">đã bật nhưng máy chủ chưa có máy nào</b> (mở app trên điện thoại để đăng ký lại)'
         : `Thông báo: ${p.devices} máy${p.lastPush ? ` · lần gửi ${when(p.lastPush.at)} ${p.lastPush.status >= 200 && p.lastPush.status < 300 ? '<b class="okc">được</b>' : `<b class="warn">lỗi ${p.lastPush.status}</b>`}` : ''}`;
-      const subj = p.teacher ? '<div class="t-note">Thầy thấy mọi môn.</div>' : `<div class="t-chips">${ALL_SUBJECTS.map((sid) => {
+      const subj = p.teacher ? '<div class="t-note">Thầy thấy mọi môn.</div>' : `<div class="t-chips">${ALL_SUBJECTS.filter((sid) => !SUBJ[sid].lop).map((sid) => {
         const on = p.subjects ? p.subjects.includes(sid) : true;
         return `<button class="chip ${on ? 'on' : ''}" data-act="t-chip" data-key="${esc(p.key)}" data-sid="${sid}" aria-pressed="${on}">${esc(SUBJ[sid].short)}</button>`;
       }).join('')}</div>${p.listed ? '' : '<div class="t-note">Tài khoản cũ, đang thấy mọi môn. Bấm một môn để bắt đầu giao môn riêng.</div>'}`;
-      const acts = p.teacher ? '' : `<div class="btn-row">${p.active ? `<button class="btn soft sm" data-act="t-pin" data-key="${esc(p.key)}">Đặt lại mã</button>` : ''}
+      const lop = p.lop ? `<div class="t-line">Bài trên lớp: ${p.lop.l} buổi, ${p.lop.n} câu · gửi lần cuối ${when(p.lop.at)} · <a href="#/mon/${p.lop.sid}">xem trước</a></div>` : '';
+      const acts = p.teacher ? '' : `<div class="btn-row">${p.active ? `<a class="btn soft sm" href="#/thay/bao-cao/${encodeURIComponent(p.key)}">Báo cáo</a><button class="btn soft sm" data-act="t-pin" data-key="${esc(p.key)}">Đặt lại mã</button>` : ''}
         <button class="btn line sm danger" data-act="t-del" data-key="${esc(p.key)}" data-active="${p.active ? 1 : 0}">${p.active ? 'Xoá tài khoản' : 'Bỏ cấp'}</button></div>`;
       return `<div class="group t-card"><div class="t-head"><b>${esc(p.name)}</b>${p.teacher ? '<span class="tag">Thầy</span>' : ''}</div>
-        <div class="t-line">${study}</div>${noti ? `<div class="t-line">${noti}</div>` : ''}${subj}${acts}</div>`;
+        <div class="t-line">${study}</div>${noti ? `<div class="t-line">${noti}</div>` : ''}${lop}${subj}${acts}</div>`;
     }).join('');
     mount(`<div class="app">
       <header class="top"><a class="icon-btn" href="#/cai-dat" aria-label="Quay lại">${icon('back')}</a><div class="brand">Học sinh</div><button class="btn soft sm" data-act="t-reload">Tải lại</button></header>
@@ -1119,14 +1174,115 @@
         <p class="muted">Giao môn ở thẻ của bạn đó bên dưới. Bạn ấy mở Shime, gõ đúng tên này (không cần dấu) và tự đặt mã 4 số.</p>
       </form>
       ${cards}
+      ${bridgeBox(when)}
     </div>${tabbar('set')}`);
+  }
+  // Khoá cầu nối: MathBoard dùng khoá này để gửi "Bài trên lớp". Khoá chỉ hiện đúng một lần lúc tạo.
+  let bridgeKeys = null, bridgeToken = '';
+  function bridgeBox(when) {
+    if (!bridgeKeys) return '';
+    return `<section class="group t-card" id="t-bridge">
+      <div class="t-head"><b>Kết nối MathBoard</b></div>
+      <div class="t-line">Dạy xong trên MathBoard, gửi vài câu của buổi đó thẳng vào mục <b>Bài trên lớp</b> trong Shime của học sinh. Trong MathBoard nhập địa chỉ <b>${esc(location.origin)}</b> và một khoá dưới đây.</div>
+      ${bridgeToken ? `<div class="t-token"><code id="t-token">${esc(bridgeToken)}</code><button class="btn sm" data-act="t-key-copy">Chép</button></div>
+        <div class="t-note"><b class="warn">Khoá chỉ hiện một lần.</b> Chép ngay vào MathBoard. Không gửi khoá cho học sinh.</div>` : ''}
+      ${bridgeKeys.map((k) => `<div class="t-line t-key"><span>${icon('lock', 15)} <b>${esc(k.label)}</b> · tạo ${when(k.at)} · ${k.used ? 'dùng lần cuối ' + when(k.used) : 'chưa dùng'}</span>
+        <button class="btn line sm danger" data-act="t-key-del" data-id="${esc(k.id)}">Thu hồi</button></div>`).join('') || '<div class="t-note">Chưa có khoá nào.</div>'}
+      <div class="btn-row"><button class="btn soft sm" data-act="t-key-new">Tạo khoá mới</button></div>
+    </section>`;
+  }
+  async function bridgeAct(a) {
+    try {
+      if (a.dataset.act === 't-key-new') {
+        const label = prompt('Đặt tên cho khoá (để nhận ra máy nào đang dùng)', 'MathBoard máy nhà');
+        if (label === null) return;
+        const j = await adminCall({ action: 'bridge-new', label });
+        bridgeToken = j.token;
+      } else if (a.dataset.act === 't-key-del') {
+        if (!confirm('Thu hồi khoá này? MathBoard đang dùng khoá này sẽ không gửi bài được nữa.')) return;
+        await adminCall({ action: 'bridge-del', id: a.dataset.id });
+        bridgeToken = '';
+      } else if (a.dataset.act === 't-key-copy') {
+        await navigator.clipboard.writeText(bridgeToken).then(() => toast('Đã chép khoá'), () => toast('Chưa chép được, hãy bôi đen rồi chép tay'));
+        return;
+      }
+      bridgeKeys = (await adminCall({ action: 'bridge-list' })).keys;
+      viewTeacher(false);
+      const box = $('#t-bridge'); if (box) box.scrollIntoView({ block: 'center' });
+    } catch (e) { toast('Chưa làm được: ' + e.message); }
+  }
+
+  // ---------- Báo cáo học tập (gửi phụ huynh) ----------
+  // Số liệu từ máy chủ (worker/lop.js → report): cùng một báo cáo MathBoard lấy qua /api/bridge/report.
+  let report = null;
+  const dm = (t) => { const d = new Date(t); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  function reportText(r) {
+    const p = r.period, n = r.now, lines = [];
+    lines.push(`Báo cáo học tập của ${r.student.name} (${dm(r.from)}–${dm(r.to)}):`);
+    if (!p.tries) lines.push(`- ${r.days} ngày qua em chưa ôn bài trên Shime.`);
+    else {
+      lines.push(`- Học ${p.days}/${r.days} ngày, làm ${p.tries} lượt câu hỏi, đúng ${p.right} (${pct(p.right, p.tries)}%), khoảng ${Math.max(1, p.minutes)} phút.`);
+      if (p.hints) lines.push(`- Có ${p.hints} lần em cần xem gợi ý mới làm được.`);
+    }
+    lines.push(`- Đã nắm chắc ${n.sure}/${n.studied} câu đã học${n.due ? `, còn ${n.due} câu đến hạn ôn lại` : ''}.`);
+    for (const l of r.lessons.slice(0, 4)) lines.push(`- Bài trên lớp "${l.title}" (${l.date.split('-').reverse().slice(0, 2).join('/')}): làm ${l.done}/${l.count} câu${l.sure ? `, nắm chắc ${l.sure} câu` : ''}.`);
+    const good = r.topics.filter((t) => t.tries >= 3 && t.right / t.tries >= 0.85).slice(0, 3).map((t) => t.name);
+    if (good.length) lines.push(`- Làm tốt: ${good.join('; ')}.`);
+    if (r.weak.length) lines.push(`- Cần ôn thêm: ${r.weak.join('; ')}.`);
+    return lines.join('\n');
+  }
+  async function viewReport(key, params) {
+    if (!isTeacher()) return go('#/cai-dat');
+    const days = [7, 14, 30].includes(Number(params.get('d'))) ? Number(params.get('d')) : 7;
+    mount(`<div class="app"><header class="top"><a class="icon-btn" href="#/thay" aria-label="Quay lại">${icon('back')}</a><div class="brand">Báo cáo</div></header><p class="muted">Đang tải…</p></div>`);
+    try { report = await adminCall({ action: 'report', key, days }); } catch (e) { toast('Chưa tải được: ' + e.message); return; }
+    const r = report, p = r.period, n = r.now;
+    const tile = (big, small) => `<div class="r-tile"><b>${big}</b><span>${small}</span></div>`;
+    mount(`<div class="app report">
+      <header class="top"><a class="icon-btn" href="#/thay" aria-label="Quay lại">${icon('back')}</a><div class="brand">Báo cáo</div></header>
+      <div class="seg r-days">${[7, 14, 30].map((d) => `<a href="#/thay/bao-cao/${encodeURIComponent(key)}?d=${d}" class="${d === days ? 'on' : ''}">${d} ngày</a>`).join('')}</div>
+      <section class="group r-card" id="r-card">
+        <div class="r-head">${logo}<div><b>${esc(r.student.name)}</b><span>${dm(r.from)} – ${dm(r.to)}</span></div></div>
+        <div class="r-tiles">
+          ${tile(p.days + '/' + r.days, 'ngày có ôn bài')}
+          ${tile(p.tries ? pct(p.right, p.tries) + '%' : '–', p.tries ? `đúng ${p.right}/${p.tries} lượt` : 'chưa làm câu nào')}
+          ${tile(Math.max(p.tries ? 1 : 0, p.minutes) + "'", 'thời gian ôn')}
+          ${tile(n.sure + '/' + n.studied, 'câu đã nắm chắc')}
+        </div>
+        ${r.lessons.length ? `<h3>Bài trên lớp</h3>${r.lessons.map((l) => `<div class="r-row"><span><b>${esc(l.title)}</b> · ${esc(l.date.split('-').reverse().join('/'))}</span>
+          <span class="r-q">${l.questions.map((q) => `<i class="${q.sure ? 'sure' : q.done ? (q.wrong ? 'shaky' : 'done') : ''}" title="Câu ${q.n}">${q.n}</i>`).join('')}</span>
+          <button class="btn line sm danger" data-act="r-del" data-id="${esc(l.id)}" aria-label="Xoá buổi này">${icon('x', 16)}</button></div>`).join('')}
+          <div class="t-note">Ô xanh đậm: đã nắm chắc · xanh nhạt: đã làm đúng · cam: từng làm sai · trắng: chưa làm.</div>` : ''}
+        ${r.topics.length ? `<h3>Đã ôn trong ${r.days} ngày</h3>${r.topics.slice(0, 8).map((t) => `<div class="r-bar"><span>${esc(t.name)}</span><i style="--w:${pct(t.right, t.tries)}%"></i><b>${t.right}/${t.tries}</b></div>`).join('')}` : ''}
+        ${r.weak.length ? `<h3>Cần ôn thêm</h3><ul class="r-weak">${r.weak.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+        ${n.due ? `<p class="t-note">Hiện có ${n.due} câu đến hạn ôn lại. ${n.remindOn ? 'Em đã bật nhắc ôn.' : '<b class="warn">Em chưa bật nhắc ôn trên điện thoại.</b>'}</p>` : ''}
+      </section>
+      <section class="group t-card">
+        <div class="t-head"><b>Tin nhắn gửi phụ huynh</b></div>
+        <textarea class="field r-text" id="r-text" rows="9">${esc(reportText(r))}</textarea>
+        <div class="btn-row"><button class="btn" data-act="r-copy">Chép tin nhắn</button></div>
+        <div class="t-note">Sửa lại cho hợp giọng của thầy rồi chép sang Zalo. Muốn gửi ảnh thì chụp màn hình thẻ phía trên.</div>
+      </section>
+    </div>${tabbar('set')}`);
+  }
+  async function reportAct(a) {
+    if (a.dataset.act === 'r-copy') {
+      const t = $('#r-text');
+      return navigator.clipboard.writeText(t.value).then(() => toast('Đã chép, dán vào Zalo nhé'), () => { t.select(); toast('Bấm giữ để chép'); });
+    }
+    if (a.dataset.act === 'r-del') {
+      const l = report && report.lessons.find((x) => x.id === a.dataset.id);
+      if (!l || !confirm(`Xoá buổi "${l.title}" khỏi Bài trên lớp của ${report.student.name}? Tiến độ các câu này cũng không còn hiện.`)) return;
+      try { await adminCall({ action: 'lop-del', key: report.student.key, id: l.id }); toast('Đã xoá buổi này'); route(); } catch (e) { toast('Chưa xoá được: ' + e.message); }
+    }
   }
   async function teacherAct(a) {
     const k = a.dataset.key, p = people && people.people.find((x) => x.key === k);
     if (!p) return;
     try {
       if (a.dataset.act === 't-chip') {
-        const cur = p.subjects ? p.subjects.slice() : ALL_SUBJECTS.slice();
+        const cur = (p.subjects ? p.subjects.slice() : ALL_SUBJECTS.slice()).filter((x) => !x.startsWith('lop-'));
         const sid = a.dataset.sid;
         const list = cur.includes(sid) ? cur.filter((x) => x !== sid) : cur.concat(sid);
         await adminCall({ action: 'save', key: k, name: p.name, subjects: list });
@@ -1253,9 +1409,10 @@
     syncing = (async () => {
       try {
         const r = await fetch(API + '/state/' + S.id, { cache: 'no-store' });
-        let remote = null;
+        let remote = null, fresh = false;
         if (r.ok) {
           remote = await r.json();
+          try { const dh = r.headers.get('X-Shime-Decks'); if (dh) fresh = await refreshDecks(JSON.parse(dh)); } catch (e) { /* lần sau */ }
           try { applyAccess(JSON.parse(r.headers.get('X-Shime-Subjects') || 'undefined'), r.headers.get('X-Shime-Teacher') === '1'); } catch (e) { /* máy chủ cũ */ }
           S = Object.assign(S, merge(S, remote));
         } else if (r.status === 410) { syncing = null; return gone(); }
@@ -1267,6 +1424,7 @@
           else if (w.status === 410) { syncing = null; return gone(); }
         } else S.syncedAt = now();
         persist(); applyTheme();
+        if (fresh && !ses) setTimeout(route, 0); // thầy vừa gửi bài mới: vẽ lại trang đang xem
       } catch (e) { /* không có mạng: giữ trên máy, lần sau gửi */ }
       syncing = null;
     })();
@@ -1284,7 +1442,7 @@
         <p>Nhập tên và mã bí mật để Shime nhớ tiến độ của em. Lần sau mở trên điện thoại hay máy tính nào, nhập đúng là học tiếp được.</p>
       </div>
       <form id="login" class="group login-form" autocomplete="off">
-        <label><span>Tên của em</span><input class="field" name="name" value="${esc(S.name || '')}" placeholder="Ví dụ: Vy" maxlength="20" required></label>
+        <label><span>Tên của em</span><input class="field" name="name" value="${esc(S.name || '')}" placeholder="Tên thầy đã cấp cho em" maxlength="20" required></label>
         <label><span>Mã bí mật (4 số)</span><input class="field pin" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required></label>
         <div id="login-msg" class="login-msg" role="alert" hidden></div>
         <button class="btn block" type="submit">Vào học ${icon('arrow', 18, 2.4)}</button>
@@ -1340,6 +1498,7 @@
     S = remote ? Object.assign(mine, merge(mine, remote), { id, login: true, name: remote.name || name }) : mine;
     S.settingsAt = S.settingsAt || now();
     S.knownSubjects = [];
+    clearDecks(); // bộ "Bài trên lớp" của người dùng máy này trước đó
     applyAccess(res.subjects, res.teacher);
     // Tài khoản mới được thầy giao môn: chỉ để các môn thầy giao.
     if (!remote && Array.isArray(res.subjects)) S.settings.subjects = res.subjects.filter((x) => SUBJ[x]);
@@ -1352,7 +1511,7 @@
   function gone() {
     const name = S.name;
     S = Object.assign(blank(), { name, settings: Object.assign({}, S.settings, { remindOn: false, subjects: ALL_SUBJECTS.slice(0, 1) }) });
-    persist(); go('#/');
+    clearDecks(); persist(); go('#/');
     setTimeout(() => loginMsg('Mã bí mật của em vừa được thầy đổi (hoặc tài khoản đã bị xoá). Nhập mã mới thầy đưa để học tiếp nhé.', 'err'), 50);
   }
   async function logout() {
@@ -1365,7 +1524,7 @@
     } catch (e) { /* bỏ qua */ }
     const keep = { settings: Object.assign({}, S.settings, { remindOn: false, subjects: ALL_SUBJECTS.slice(0, 1) }) };
     S = Object.assign(blank(), keep);
-    persist(); go('#/');
+    clearDecks(); persist(); go('#/');
   }
   document.addEventListener('change', (e) => {
     if (e.target.id !== 'exam' || !SID) return;
@@ -1435,6 +1594,8 @@
     else if (act === 'logout') logout();
     else if (act === 't-chip' || act === 't-pin' || act === 't-del') teacherAct(a);
     else if (act === 't-reload') viewTeacher();
+    else if (act === 't-key-new' || act === 't-key-del' || act === 't-key-copy') bridgeAct(a);
+    else if (act === 'r-copy' || act === 'r-del') reportAct(a);
     else if (act === 'busy-day') {
       const d = Number(a.dataset.d), list = busyDays().filter((x) => x !== d);
       if (!busyDays().includes(d)) list.push(d);
@@ -1511,7 +1672,7 @@
     }
     if (parts[0] === 'thu-vien') return viewLib(params);
     if (parts[0] === 'cai-dat') return viewSettings();
-    if (parts[0] === 'thay') return viewTeacher();
+    if (parts[0] === 'thay') return parts[1] === 'bao-cao' ? viewReport(decodeURIComponent(parts[2] || ''), params) : viewTeacher();
     go('#/');
   }
   window.addEventListener('hashchange', route);

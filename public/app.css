@@ -487,6 +487,7 @@ a.teacher-link .row { gap: 12px; }
 .katex-display { margin: .5em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .q-kind { margin-left: auto; padding: 2px 9px; border-radius: 99px; background: var(--acc-soft); color: var(--acc); font-size: 12px; font-weight: 700; }
 .q-img { display: block; max-width: 100%; margin: 10px auto; border-radius: var(--r-sm); background: #fff; }
+.feedback .why-img { max-height: 38vh; object-fit: contain; margin: 0 auto 12px; }
 /* đoạn thông tin chung (đồ thị, bảng số liệu, mô tả thí nghiệm) */
 .q-ctx { margin: 0 0 14px; border-radius: var(--r-sm); background: var(--bg-2); }
 .q-ctx summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 11px 14px; font-weight: 700; font-size: 15px; }
@@ -571,3 +572,39 @@ a.teacher-link .row { gap: 12px; }
 .lesson-src { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
 .lesson-src svg { flex: none; color: var(--acc); }
 .tips-title { text-align: left; font-size: 17px; margin: 0 0 8px; }
+
+/* ---------- Kết nối MathBoard (trang thầy) ---------- */
+.t-token { display: flex; gap: 8px; align-items: center; }
+.t-token code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); user-select: all; }
+.t-key { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.t-key svg { display: inline; vertical-align: -2px; }
+.t-key .btn { flex: none; }
+.t-line a { color: var(--acc); font-weight: 600; }
+
+/* ---------- Báo cáo học tập ---------- */
+.r-days { display: flex; margin-bottom: 14px; }
+.r-days a { flex: 1; }
+.r-card { padding: 16px; display: grid; gap: 10px; }
+.r-card h3 { margin: 8px 0 0; font-size: 15px; }
+.r-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.r-head > div:last-child { text-align: right; }
+.r-head > div:last-child b { display: block; font-size: 19px; }
+.r-head > div:last-child span { font-size: 13px; color: var(--muted); }
+.r-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.r-tile { background: var(--bg-2); border-radius: var(--r-sm); padding: 10px 12px; }
+.r-tile b { display: block; font-size: 22px; font-weight: 800; color: var(--acc); }
+.r-tile span { font-size: 13px; color: var(--ink-2); }
+.r-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; padding: 6px 0; border-top: 1px dashed var(--line); }
+.r-row > span:first-child { flex: 1 1 100%; }
+.r-row .btn { margin-left: auto; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; }
+.r-q { display: flex; flex-wrap: wrap; gap: 4px; }
+.r-q i { font-style: normal; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1.5px solid var(--line); color: var(--muted); }
+.r-q i.done { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.r-q i.sure { background: var(--ok); border-color: transparent; color: #fff; }
+.r-q i.shaky { background: var(--warn-soft); border-color: transparent; color: var(--ink); }
+.r-bar { display: grid; grid-template-columns: minmax(0, 1fr) 70px auto; align-items: center; gap: 8px; font-size: 13px; }
+.r-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-bar i { height: 8px; border-radius: 99px; background: linear-gradient(to right, var(--acc) var(--w), var(--bg-2) var(--w)); }
+.r-bar b { font-size: 12px; color: var(--ink-2); min-width: 44px; text-align: right; }
+.r-weak { margin: 0; padding-left: 20px; font-size: 14px; }
+.r-text { width: 100%; height: auto; padding: 10px 12px; font: inherit; font-size: 14px; line-height: 1.5; resize: vertical; }
