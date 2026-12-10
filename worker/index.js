@@ -158,36 +158,66 @@ function compose(state, due) {
   };
 }
 
+// Xét một người lúc `now`: có nên nhắc không, nếu không thì vì sao. Cron và trang thầy dùng chung,
+// nên thầy thấy đúng lý do máy chủ chưa nhắc (không tốn lượt ghi KV).
+const WHY = {
+  off: 'em chưa bật Nhắc ôn', nodue: 'chưa có câu nào đến hạn', rest: 'em vừa học, cho nghỉ 2 tiếng',
+  nodev: 'máy chủ chưa có máy nào nhận', window: 'ngoài giờ nhắc', max: 'hôm nay đã nhắc đủ 3 lần',
+  gap: 'vừa nhắc, chờ đủ 3 tiếng', fail: 'lần gửi trước lỗi, chờ 30 phút thử lại', few: 'mới có 1–2 câu, chờ gom thêm',
+};
+async function remindCheck(env, id, m, now, state) {
+  if (!m || !m.on) return { why: 'off' };
+  if (!m.d || m.d > now + AHEAD) return { why: 'nodue' };
+  if (now - (m.a || 0) < REST) return { why: 'rest' };
+  if (!(await env.DB.get('p:' + id))) return { why: 'nodev' };
+  const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
+  if (!inWindow(local, m.b)) return { why: 'window' };
+  const day = local.toISOString().slice(0, 10);
+  const last = JSON.parse((await env.DB.get('m:' + id)) || '{}');
+  const count = last.day === day ? last.n || 0 : 0;
+  if (count >= MAX_PER_DAY) return { why: 'max', last };
+  if (now - (last.at || 0) < GAP) return { why: 'gap', last };
+  if (now - (last.fail || 0) < 30 * 60000) return { why: 'fail', last };
+  state = state || JSON.parse((await env.DB.get('u:' + id)) || 'null');
+  if (!state) return { why: 'nodue' };
+  const due = weakDue(state, now).sort((a, b) => a.due - b.due);
+  if (!due.length) return { why: 'nodue', last };
+  // Gom đủ vài câu mới nhắc; ít câu thì chỉ nhắc khi đã quá hạn lâu.
+  if (due.length < BATCH && now - due[0].due < OVERDUE) return { why: 'few', last };
+  return { ok: true, state, due, day, count, last };
+}
+
 async function remindAll(env) {
-  const now = Date.now();
+  const now = Date.now(), tally = {};
   let cursor;
   do {
     const page = await env.DB.list({ prefix: 'u:', cursor });
     for (const { name: key, metadata: m } of page.keys) {
-      if (!m || !m.on || !m.d || m.d > now + AHEAD) continue; // chưa bật nhắc hoặc chưa có câu chưa chắc đến hạn
-      if (now - (m.a || 0) < REST) continue; // vừa học xong: cho não nghỉ ít nhất 2 tiếng
       const id = key.slice(2);
       try {
-        if (!(await env.DB.get('p:' + id))) continue; // chưa có máy nào nhận thông báo
-        const local = new Date(now + (Number.isFinite(m.tz) ? m.tz : 420) * 60000);
-        if (!inWindow(local, m.b)) continue; // ngoài khung giờ vàng: đang ngủ, đang ở trường, đang nghỉ
-        const day = local.toISOString().slice(0, 10);
-        const last = JSON.parse((await env.DB.get('m:' + id)) || '{}');
-        const count = last.day === day ? last.n || 0 : 0;
-        if (count >= MAX_PER_DAY) continue;
-        if (now - (last.at || 0) < GAP) continue; // hai lần nhắc cách nhau ít nhất 3 tiếng
-        const state = JSON.parse((await env.DB.get('u:' + id)) || 'null');
-        if (!state) continue;
-        const due = weakDue(state, now).sort((a, b) => a.due - b.due);
-        // Gom đủ vài câu mới nhắc; ít câu thì chỉ nhắc khi đã quá hạn lâu.
-        if (!due.length || (due.length < BATCH && now - due[0].due < OVERDUE)) continue;
-        const msg = compose(state, due);
-        await env.DB.put('m:' + id, JSON.stringify({ d: m.d, at: now, day, n: count + 1 }), { expirationTtl: 3 * 86400 });
-        await sendAll(env, id, msg);
-      } catch (e) { /* người này lỗi thì làm người khác */ }
+        const c = await remindCheck(env, id, m, now);
+        if (!c.ok) { tally[c.why] = (tally[c.why] || 0) + 1; continue; }
+        const sent = await sendAll(env, id, compose(c.state, c.due));
+        // Chỉ tính "đã nhắc" khi tới được ít nhất một máy; lỗi thì 30 phút sau thử lại.
+        const mark = sent ? { d: m.d, at: now, day: c.day, n: c.count + 1 } : Object.assign({}, c.last, { fail: now });
+        await env.DB.put('m:' + id, JSON.stringify(mark), { expirationTtl: 3 * 86400 });
+        tally[sent ? 'sent' : 'failed'] = (tally[sent ? 'sent' : 'failed'] || 0) + 1;
+        if (!sent) console.log('nhắc lỗi', id);
+      } catch (e) { tally.error = (tally.error || 0) + 1; console.log('nhắc lỗi', id, String(e && e.message || e)); }
     }
     cursor = page.list_complete ? null : page.cursor;
   } while (cursor);
+  if (tally.sent || tally.failed || tally.error) console.log('nhắc ôn', JSON.stringify(tally));
+}
+
+// Thầy bấm "Nhắc ngay": câu mẫu từ các câu đến hạn, hoặc lời thầy tự gõ.
+function nudgeMsg(state, now, text) {
+  const due = weakDue(state || {}, now).sort((a, b) => a.due - b.due);
+  const topics = [...new Set(due.map((x) => topicName(x.id)))];
+  const body = text || (due.length
+    ? 'Em còn ' + due.length + ' câu phần ' + topics.slice(0, 2).join(', ') + (topics.length > 2 ? '…' : '') + ' chưa ôn, làm nốt nhé.'
+    : 'Hôm nay em vào Shime ôn bài một chút nhé.');
+  return { title: 'Thầy nhắc ' + ((state && state.name) || 'em'), body, url: due.length ? '/#/mon/' + due[0].id.split(':')[0] + '/hoc/on-tap' : '/', tag: 'shime-thay' };
 }
 
 // ---------- đăng nhập: mỗi tên một tài khoản ----------
@@ -286,11 +316,16 @@ async function admin(req, env, id) {
       const devs = uid ? Object.values(JSON.parse((await env.DB.get('p:' + uid)) || '{}')) : [];
       const cards = Object.entries((st && st.cards) || {}).filter(([, c]) => c && c.reps);
       const last = devs.map((d) => d.last).filter(Boolean).sort((x, y) => y.at - x.at)[0] || null;
+      const meta = uid ? (await env.DB.getWithMetadata('u:' + uid)).metadata : null;
+      const chk = uid && st ? await remindCheck(env, uid, meta, now, st) : null;
+      const mk = chk && chk.last ? chk.last : uid ? JSON.parse((await env.DB.get('m:' + uid)) || '{}') : {};
       people.push({
         key: k, name: (r[k] && r[k].name) || (st && st.name) || k, listed: !!r[k], teacher: !!(r[k] && r[k].teacher),
         subjects: r[k] ? (r[k].subjects || []) : null, active: !!uid, savedAt: st ? st.savedAt || 0 : 0,
         studied: cards.length, sure: cards.filter(([, c]) => mastered(c)).length, due: st ? weakDue(st, now).length : 0,
         remindOn: !!(st && st.settings && st.settings.remindOn), devices: devs.length, lastPush: last,
+        remindAt: mk.at || 0, remindBy: mk.by || '', remindFail: mk.fail || 0,
+        why: chk ? (chk.ok ? 'sẽ nhắc trong vài phút tới' : WHY[chk.why]) : '', hint: st ? nudgeMsg(st, now).body : '',
         lop: await (async () => { const sid = await deckId(k); return idx[sid] ? Object.assign({ sid }, idx[sid]) : null; })(),
       });
     }
@@ -305,6 +340,24 @@ async function admin(req, env, id) {
     r[key] = Object.assign({}, r[key], { name: String(b.name || (r[key] && r[key].name) || key).trim().slice(0, 30), subjects, at: now });
     await save();
     return json({ ok: true });
+  }
+  if (b.action === 'nudge') {
+    const uid = key === myKey ? id : await env.DB.get('n:' + key);
+    if (!uid) return json({ error: 'bạn này chưa vào app lần nào' }, 404);
+    const devices = Object.keys(JSON.parse((await env.DB.get('p:' + uid)) || '{}')).length;
+    if (!devices) return json({ error: 'máy chủ chưa có máy nào của bạn này. Bạn ấy cần mở Shime trên điện thoại và bật Nhắc ôn' }, 409);
+    const st = JSON.parse((await env.DB.get('u:' + uid)) || '{}');
+    const local = new Date(now + (Number.isFinite(st.tz) ? st.tz : 420) * 60000);
+    const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
+    if (mins >= HM(22) || mins < HM(7)) return json({ error: 'đang giờ ngủ (22:00–7:00), sáng mai gửi nhé' }, 409);
+    const last = JSON.parse((await env.DB.get('m:' + uid)) || '{}');
+    if (last.by === 'thay' && now - (last.at || 0) < 10 * 60000) return json({ error: 'vừa nhắc bạn này rồi, đợi 10 phút nhé' }, 429);
+    const sent = await sendAll(env, uid, nudgeMsg(st, now, String(b.text || '').trim().slice(0, 180)));
+    if (sent) { // tính vào số lần nhắc trong ngày, để nhắc tự động không dồn ngay sau
+      const day = local.toISOString().slice(0, 10);
+      await env.DB.put('m:' + uid, JSON.stringify({ d: last.d, at: now, day, n: (last.day === day ? last.n || 0 : 0) + 1, by: 'thay' }), { expirationTtl: 3 * 86400 });
+    }
+    return json({ sent, devices });
   }
   if (key === myKey) return json({ error: 'không tự sửa tài khoản thầy ở đây' }, 400);
   const uid = await env.DB.get('n:' + key);

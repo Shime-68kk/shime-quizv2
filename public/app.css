@@ -476,6 +476,10 @@ a.teacher-link .row { gap: 12px; }
 .t-line .warn { color: var(--bad); }
 .t-line .okc { color: var(--ok); }
 .t-note { font-size: 13px; color: var(--muted); }
+.t-nudge summary { cursor: pointer; font-weight: 600; color: var(--acc); font-size: 14px; }
+.t-nudge[open] { display: grid; gap: 8px; }
+.t-nudge textarea { min-height: 64px; resize: vertical; font: inherit; }
+.t-nudge .btn-row { align-items: center; }
 .t-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .t-chips .chip { height: 34px; padding: 0 12px; border-radius: 99px; border: 2px solid var(--line); background: var(--card); font-weight: 600; font-size: 14px; color: var(--ink-2); }
 .t-chips .chip.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }

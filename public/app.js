@@ -1154,7 +1154,12 @@
         : p.studied ? `Học lần cuối ${when(p.savedAt)} · đã làm ${p.studied} câu, chắc ${p.sure} câu${p.due ? ` · <b class="warn">${p.due} câu đến hạn</b>` : ''}` : 'Đã kích hoạt, chưa học câu nào.';
       const noti = !p.active ? '' : !p.remindOn ? 'Thông báo: <b class="warn">chưa bật</b>'
         : !p.devices ? 'Thông báo: <b class="warn">đã bật nhưng máy chủ chưa có máy nào</b> (mở app trên điện thoại để đăng ký lại)'
-        : `Thông báo: ${p.devices} máy${p.lastPush ? ` · lần gửi ${when(p.lastPush.at)} ${p.lastPush.status >= 200 && p.lastPush.status < 300 ? '<b class="okc">được</b>' : `<b class="warn">lỗi ${p.lastPush.status}</b>`}` : ''}`;
+        : `Thông báo: ${p.devices} máy${p.lastPush ? ` · lần gửi ${when(p.lastPush.at)} ${p.lastPush.status >= 200 && p.lastPush.status < 300 ? '<b class="okc">được</b>' : `<b class="warn">lỗi ${p.lastPush.status || 'mạng'}</b>`}` : ''}`;
+      // Vì sao máy chủ chưa nhắc lúc này, và lần nhắc gần nhất (tự động hay thầy bấm).
+      const why = !p.active ? '' : `Nhắc ôn: ${p.remindAt ? `lần gần nhất ${when(p.remindAt)}${p.remindBy === 'thay' ? ' (thầy bấm)' : ''}` : 'chưa nhắc lần nào'}${p.remindFail ? ` · <b class="warn">gửi lỗi lúc ${when(p.remindFail)}</b>` : ''}${p.why ? ` · bây giờ: ${esc(p.why)}` : ''}`;
+      const nudge = p.active && p.devices ? `<details class="t-nudge"><summary>Nhắc ngay</summary>
+        <textarea class="field" maxlength="180" rows="3" aria-label="Lời nhắc">${esc(p.hint || '')}</textarea>
+        <div class="btn-row"><button class="btn sm" data-act="t-nudge" data-key="${esc(p.key)}">Gửi thông báo</button><span class="t-note">Sửa lời nếu muốn. Không gửi được từ 22:00 đến 7:00.</span></div></details>` : '';
       const subj = p.teacher ? '<div class="t-note">Thầy thấy mọi môn.</div>' : `<div class="t-chips">${ALL_SUBJECTS.filter((sid) => !SUBJ[sid].lop).map((sid) => {
         const on = p.subjects ? p.subjects.includes(sid) : true;
         return `<button class="chip ${on ? 'on' : ''}" data-act="t-chip" data-key="${esc(p.key)}" data-sid="${sid}" aria-pressed="${on}">${esc(SUBJ[sid].short)}</button>`;
@@ -1163,7 +1168,7 @@
       const acts = p.teacher ? '' : `<div class="btn-row">${p.active ? `<a class="btn soft sm" href="#/thay/bao-cao/${encodeURIComponent(p.key)}">Báo cáo</a><button class="btn soft sm" data-act="t-pin" data-key="${esc(p.key)}">Đặt lại mã</button>` : ''}
         <button class="btn line sm danger" data-act="t-del" data-key="${esc(p.key)}" data-active="${p.active ? 1 : 0}">${p.active ? 'Xoá tài khoản' : 'Bỏ cấp'}</button></div>`;
       return `<div class="group t-card"><div class="t-head"><b>${esc(p.name)}</b>${p.teacher ? '<span class="tag">Thầy</span>' : ''}</div>
-        <div class="t-line">${study}</div>${noti ? `<div class="t-line">${noti}</div>` : ''}${lop}${subj}${acts}</div>`;
+        <div class="t-line">${study}</div>${noti ? `<div class="t-line">${noti}</div>` : ''}${why ? `<div class="t-line">${why}</div>` : ''}${lop}${nudge}${subj}${acts}</div>`;
     }).join('');
     mount(`<div class="app">
       <header class="top"><a class="icon-btn" href="#/cai-dat" aria-label="Quay lại">${icon('back')}</a><div class="brand">Học sinh</div><button class="btn soft sm" data-act="t-reload">Tải lại</button></header>
@@ -1288,6 +1293,15 @@
         await adminCall({ action: 'save', key: k, name: p.name, subjects: list });
         p.subjects = list; p.listed = true;
         return viewTeacher(false);
+      }
+      if (a.dataset.act === 't-nudge') {
+        const box = a.closest('.t-nudge'), text = box.querySelector('textarea').value.trim();
+        a.disabled = true;
+        try {
+          const j = await adminCall({ action: 'nudge', key: k, text: text === (p.hint || '') ? '' : text });
+          toast(j.sent ? `Đã gửi tới ${j.sent}/${j.devices} máy của ${p.name}` : `Chưa tới được máy nào của ${p.name}. Xem dòng Thông báo phía trên.`);
+        } finally { a.disabled = false; }
+        return viewTeacher();
       }
       if (a.dataset.act === 't-pin') {
         const pin = prompt('Mã bí mật mới cho ' + p.name + ' (4 số). Tiến độ của bạn ấy được giữ nguyên.');
@@ -1592,7 +1606,7 @@
     } else if (act === 'hide-install') { S.hideInstall = true; persist(); a.closest('.note').remove(); }
     else if (act === 'open') toggleLib(a.closest('.lib-item'));
     else if (act === 'logout') logout();
-    else if (act === 't-chip' || act === 't-pin' || act === 't-del') teacherAct(a);
+    else if (act === 't-chip' || act === 't-pin' || act === 't-del' || act === 't-nudge') teacherAct(a);
     else if (act === 't-reload') viewTeacher();
     else if (act === 't-key-new' || act === 't-key-del' || act === 't-key-copy') bridgeAct(a);
     else if (act === 'r-copy' || act === 'r-del') reportAct(a);
